@@ -10,6 +10,16 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 ## December 2026
 
 ### 2026-12-19
+- **Apps for people who aren't on the project (Authentication plan, AU11; issue #6).** Every
+  edition.
+  - A project's Owners give an environment's app to users or Gears groups (Members › App
+    access). They open it as Viewers, take no seat, and see nothing of the project in the
+    Studio.
+  - An Apps page lists the apps someone can open. People with only apps land there.
+  - A page can be opened by anyone signed in to Gears, view only (the Navigation Builder's "Who
+    can open it"): a shared dashboard, a landing page or a contact form.
+  - A form in Create mode can let people who only view submit it ("Viewers can submit"),
+    uploads into its file inputs included. The server checks the form, its page and its fields.
 - **A second factor for passwords (Authentication plan, AU10).** Every edition.
   - Anyone with a password can add an authenticator app from Account: a QR code, then a code
     from the app. Ten recovery codes are shown once.

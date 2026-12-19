@@ -31,6 +31,8 @@ const router = createRouter({
     { path: '/connectors', name: 'connectors', component: () => import('./views/InstalledConnectorsView.vue'), meta: { admin: true } },
     { path: '/license', name: 'license', component: () => import('./views/LicenseView.vue') },
     { path: '/account', name: 'account', component: () => import('./views/AccountView.vue') },
+    // The apps someone can open (AU11): where people given apps, and on no project, land.
+    { path: '/apps', name: 'apps', component: () => import('./views/AppsView.vue') },
     { path: '/tokens', redirect: '/account' },
     // gears login (AU8): approve the CLI after signing in, by any method.
     { path: '/cli/authorize', name: 'cli-authorize', component: () => import('./views/CliAuthorizeView.vue'), meta: { bare: true } },
@@ -66,6 +68,9 @@ router.beforeEach(async to => {
   // Then a break-glass admin who must have a second factor (AU10) sets one up.
   if (session.user.mustSetUpSecondFactor) return to.name === 'second-factor' ? true : { name: 'second-factor' }
   if (to.name === 'second-factor') return { name: 'account' }
+  // Someone given apps but on no project (AU11): their apps, and their account; nothing of the Studio.
+  if (session.studio === null) session.studio = (await api.apps().catch(() => ({ studio: true }))).studio
+  if (!session.studio && !['apps', 'app', 'account', 'cli-authorize', 'cli-device'].includes(String(to.name))) return { name: 'apps' }
   if (to.meta.admin && !session.user.isAdmin) return { name: 'projects' }
   if (!session.license) await loadLicense()
   return true

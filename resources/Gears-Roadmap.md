@@ -234,18 +234,22 @@ From the [Authentication plan](Authentication-Plan.md) (2026-12-18), the
 **Changed 2026-12-18:** Gears signs people in itself, and the Ternary platform only licenses.
 "Sign in with Ternary" goes, and so does the earlier "link a Ternary account by email".
 
-- **To check by hand: authentication** ([Authentication plan](Authentication-Plan.md); AU1–AU10
-  and AU12 were built on 2026-12-18 and 2026-12-19):
+- **To check by hand: authentication** ([Authentication plan](Authentication-Plan.md); AU1–AU12
+  were built on 2026-12-18 and 2026-12-19):
   - AU3–AU5 with Pocket ID;
   - AU6 with FusionAuth;
   - AU7 with Google, GitHub and Entra;
   - AU8's `gears login` as a Pocket ID user;
   - AU12's groups in the Studio, with a Pocket ID group mapped to one;
   - AU9's SCIM provisioning from Pocket ID and from Entra;
-  - AU10's second factor with an authenticator app, and the break-glass setting.
+  - AU10's second factor with an authenticator app, and the break-glass setting;
+  - AU11's apps for people who aren't on the project: grants, pages open to everyone signed in,
+    forms viewers can submit, and the Apps page.
 - **Idea: passkeys** after AU10's authenticator codes.
-- **Planned: app sign-in for people who aren't project members** (issue #6, AU11). Today only
-  Studio users with a project role can open an app. It waits for SSO.
+- **Planned: pages anyone can open without signing in** (after AU11, decision 12): which
+  components such a page may hold needs planning first.
+- **Planned, from AU11:** Record files' "Add files" for people who only view, their uploads over
+  16 MB, and app grants in project export and import.
 - **Waiting: the Ternary platform.** It's a separate product: site, portal, the licensing API,
   and billing with row-level security tenancy. It no longer provides identity for Gears. Gears
   codes against its frozen contract and `DevLicensingClient` until it exists, then swaps the

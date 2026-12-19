@@ -634,6 +634,27 @@ public class ProjectGroupRole : RecordBase, IGearsRecord
 }
 
 /// <summary>
+/// One environment's app, given to someone who isn't on the project (AU11): a user, or a server
+/// group's members. They open the app as Viewers, and nothing of the project in the Studio.
+/// </summary>
+[DbTable("gears_app_grants")]
+public class AppGrant : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    [DbIndex]
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The user given it (their key as text), or <see langword="null"/> for a group.</summary>
+    public string? UserId { get; set; }
+
+    /// <summary>The server group whose members are given it (its key as text), or <see langword="null"/> for a user.</summary>
+    public string? GroupId { get; set; }
+}
+
+/// <summary>
 /// A group name an environment's pages, models and files use, mapped to a <see cref="ServerGroup"/>
 /// (AU12). A name can map to several groups; one with no map is the group of the same name.
 /// </summary>

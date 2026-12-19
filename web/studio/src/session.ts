@@ -12,11 +12,17 @@ export const session = reactive({
   environment: 'development' as EnvironmentSlug,
   hasApplication: true,
   license: null as License | null,
-  setupComplete: null as boolean | null
+  setupComplete: null as boolean | null,
+  /**
+   * Whether the Studio is the signed-in user's (an admin, or on a project), or only apps given
+   * them (AU11): then they land on the Apps page and see only it and Account. Null until read.
+   */
+  studio: null as boolean | null
 })
 
 /** Loads the current user; `null` when signed out. */
 export async function loadSession(): Promise<User | null> {
+  session.studio = null
   try {
     session.user = await api.me()
   } catch {
@@ -41,6 +47,7 @@ export async function loadLicense(): Promise<void> {
 export async function signOut(): Promise<void> {
   const answer = await api.logout().catch(() => undefined)
   session.user = null
+  session.studio = null
   session.license = null
   if (answer?.redirect) {
     window.location.assign(answer.redirect)

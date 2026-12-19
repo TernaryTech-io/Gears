@@ -46,16 +46,24 @@ public sealed record RuntimeFiles(string Title, string Icon, string Api);
 /// <param name="Footer">The footer at that commit (shown while the theme turns it on); <see langword="null"/> when none is built.</param>
 /// <param name="Groups">The caller's User Groups in the environment, by name (<c>{{ user.groups }}</c>).</param>
 /// <param name="Files">The built-in Files page, when the app has one and the caller may open it.</param>
+/// <param name="Project">The project's name.</param>
+/// <param name="Environments">The environments whose apps the caller can open, to switch between (AU11).</param>
+/// <param name="Audience">How the caller, not on the project, opens the app (AU11); <see langword="null"/> for a member.</param>
 public sealed record RuntimeDto(EnvironmentSlug Environment, string? Commit, ProjectRole Role, AppDto App,
     IReadOnlyList<RuntimeModel> Models, AppBuilderDto? Builder = null, IReadOnlyList<PageDocument>? Pages = null,
     int ResultLimit = EnvironmentService.DefaultResultLimit, IReadOnlyList<ModuleDocument>? Modules = null, PageDocument? Footer = null,
-    IReadOnlyList<string>? Groups = null, RuntimeFiles? Files = null);
+    IReadOnlyList<string>? Groups = null, RuntimeFiles? Files = null, string? Project = null, IReadOnlyList<RuntimeEnvironment>? Environments = null,
+    AppAudience? Audience = null);
+
+/// <summary>An environment whose app the caller can open.</summary>
+public sealed record RuntimeEnvironment(EnvironmentSlug Slug, string Name);
 
 internal static class RuntimeEndpoints
 {
     /// <summary>
     /// <c>/api/projects/{id}/environments/{kind}/runtime</c>: what the app runtime renders, at the
-    /// environment's commit (Development's head), for anyone on the project.
+    /// environment's commit (Development's head), for anyone on the project, anyone given the app,
+    /// and anyone signed in when a page is open to everyone (AU11): then only those pages.
     /// </summary>
     public static RouteGroupBuilder MapRuntimeEndpoints(this RouteGroupBuilder api)
     {
@@ -64,24 +72,39 @@ internal static class RuntimeEndpoints
         project.MapGet("/environments/{kind}/runtime", async (string id, string kind, ProjectService projects, AppBuilderService builder, PageService pages, ModuleService modules,
             AppHostManager hosts, ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, GroupService groups, HttpContext context, CancellationToken token) =>
         {
-            var access = Access(projects, context, id, ProjectRole.Viewer);
             var environment = HostingEndpoints.Kind(kind);
+            var access = projects.App(context, id, environment, signedIn: true);
+            var user = context.CurrentUser();
             var app = AppDto.From(id, hosts.Info(access.Project, environment), hosts.IsWanted(access.Project, environment));
-            var mine = groups.GroupsOf(access.Project.Id, environment, context.CurrentUser().Id);
-            // Pages limited to groups aren't sent to anyone else (Builders and up see every page).
+            var mine = groups.GroupsOf(access.Project.Id, environment, user.Id);
+            // The environments to switch between: a member's every one, someone given apps theirs.
+            IReadOnlyList<RuntimeEnvironment> switchable = access.App switch
+            {
+                null => [.. environments.List(access.Project).Select(e => new RuntimeEnvironment(e.Slug, e.Name))],
+                AppAudience.Granted => [.. environments.List(access.Project).Where(e => projects.Granted(user.Id, access.Project.Id, e.Slug))
+                    .Select(e => new RuntimeEnvironment(e.Slug, e.Name))],
+                _ => [.. environments.List(access.Project).Where(e => e.Slug == environment).Select(e => new RuntimeEnvironment(e.Slug, e.Name))]
+            };
+            // Pages limited to groups aren't sent to anyone else (Builders and up see every page);
+            // someone only signed in is sent only the pages open to everyone, and with none, nothing.
             IReadOnlyList<PageDocument> Open(IReadOnlyList<PageDocument> all, AppBuilderState state)
-                => [.. all.Where(p => AppBuilderRules.CanOpen(state.Navigation, p.Name, access.Role, mine))];
+            {
+                var open = all.Where(p => AppBuilderRules.CanOpen(state.Navigation, p.Name, access.Role, mine, access.App)).ToList();
+                return access.App == AppAudience.SignedIn && open.Count == 0 ? throw new GearsException(GearsError.NotFound, "No such project.") : open;
+            }
             // So are modules placed only on such pages.
             // The Files page, when it's on and theirs to open.
             RuntimeFiles? Files(AppBuilderState state, ModelDocument model)
-                => state.Navigation.Files is { } files && AppBuilderRules.CanOpen(state.Navigation, AppBuilderRules.FilesPage, access.Role, mine)
+                => state.Navigation.Files is { } files && AppBuilderRules.CanOpen(state.Navigation, AppBuilderRules.FilesPage, access.Role, mine, access.App)
                     ? new RuntimeFiles(files.Title ?? AppBuilderRules.FilesTitle, files.Icon ?? AppBuilderRules.FilesIcon,
                         $"api/{ApiRoutes.Segment(model.Interface ?? "I")}")
                     : null;
             IReadOnlyList<ModuleDocument> Usable(IReadOnlyList<ModuleDocument> all, IReadOnlyList<PageDocument> placing, AppBuilderState state)
-                => [.. all.Where(m => AppBuilderRules.CanUseModule(state.Navigation, placing, m.Name, access.Role, mine))];
+                => [.. all.Where(m => AppBuilderRules.CanUseModule(state.Navigation, placing, m.Name, access.Role, mine, access.App))];
+            RuntimeDto Empty() => access.App == AppAudience.SignedIn ? throw new GearsException(GearsError.NotFound, "No such project.")
+                : new RuntimeDto(environment, null, access.Role, app, [], Groups: mine, Project: access.Project.Name, Environments: switchable, Audience: access.App);
             if (!workspace.Exists(access.Project))
-                return Results.Ok(new RuntimeDto(environment, null, access.Role, app, [], Groups: mine));
+                return Results.Ok(Empty());
 
             if (environment == EnvironmentSlug.Development)
             {
@@ -98,11 +121,11 @@ internal static class RuntimeEndpoints
                 return Results.Ok(new RuntimeDto(environment, head, access.Role, app, [.. Models(model, datasets), .. await DatabaseModelsAsync(workspace, access.Project, head, token)],
                     AppBuilderDto.From(state), Open(all, state),
                     environments.ResultLimit(access.Project, environment), Usable((await modules.ListAsync(access.Project, token)).Modules, all, state),
-                    (await pages.FooterAsync(access.Project, token)).Footer, mine, Files(state, model)));
+                    (await pages.FooterAsync(access.Project, token)).Footer, mine, Files(state, model), access.Project.Name, switchable, access.App));
             }
 
             if (environments.Info(access.Project, environment).AppliedCommit is not { } commit)
-                return Results.Ok(new RuntimeDto(environment, null, access.Role, app, [], Groups: mine));
+                return Results.Ok(Empty());
             var spec = ModelMapper.Read(await workspace.ReadSpecAtAsync(access.Project, commit, token), commit);
             var applied = await workspace.ReadDatasetsAtAsync(access.Project, commit, token);
             var at = await builder.GetAtAsync(access.Project, commit, token);
@@ -110,7 +133,7 @@ internal static class RuntimeEndpoints
             return Results.Ok(new RuntimeDto(environment, commit, access.Role, app, [.. Models(spec, applied), .. await DatabaseModelsAsync(workspace, access.Project, commit, token)],
                 AppBuilderDto.From(at), Open(placed, at),
                 environments.ResultLimit(access.Project, environment), Usable((await modules.AtCommitAsync(access.Project, commit, token)).Modules, placed, at),
-                (await pages.FooterAtAsync(access.Project, commit, token)).Footer, mine, Files(at, spec)));
+                (await pages.FooterAtAsync(access.Project, commit, token)).Footer, mine, Files(at, spec), access.Project.Name, switchable, access.App));
         });
 
         return api;
@@ -156,9 +179,6 @@ internal static class RuntimeEndpoints
         }
         return found;
     }
-
-    private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
-        => projects.Get(context.CurrentUser(), Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), minimum);
 }
 
 /// <summary>Removes the retired View builder's views from every project once the server is up (see <see cref="ViewCleanup"/>).</summary>

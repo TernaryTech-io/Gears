@@ -6,7 +6,34 @@ using Ternary.Gears.Records;
 namespace Ternary.Gears.Projects;
 
 /// <summary>A project and the caller's role on it.</summary>
-public sealed record ProjectAccess(GearsProject Project, ProjectRole Role);
+/// <param name="App">
+/// How someone who isn't on the project opens one environment's app (AU11), as a Viewer;
+/// <see langword="null"/> for a project member (or an admin).
+/// </param>
+public sealed record ProjectAccess(GearsProject Project, ProjectRole Role, AppAudience? App = null);
+
+/// <summary>How someone who isn't on a project opens one of its apps (AU11).</summary>
+public enum AppAudience
+{
+    /// <summary>The environment's app was given them, or a server group of theirs (<see cref="AppGrant"/>).</summary>
+    Granted,
+    /// <summary>Only the pages open to anyone signed in.</summary>
+    SignedIn
+}
+
+/// <summary>An environment's app given to a user or a server group (AU11).</summary>
+/// <param name="Id">The grant.</param>
+/// <param name="Environment">The environment's slug.</param>
+/// <param name="UserId">The user, for a user's grant.</param>
+/// <param name="GroupId">The server group, for a group's.</param>
+/// <param name="Name">The user's or group's name.</param>
+/// <param name="Email">The user's email, for a user's grant.</param>
+/// <param name="Members">The group's members, for a group's.</param>
+public sealed record AppGrantView(string Id, string Environment, string? UserId, string? GroupId, string Name, string? Email, int Members);
+
+/// <summary>An app someone can open (AU11): the project, and the environments whose apps are theirs.</summary>
+/// <param name="Member">Whether they're on the project (so its Studio is theirs too), rather than given its apps.</param>
+public sealed record AppView(GearsProject Project, IReadOnlyList<EnvironmentSlug> Environments, bool Member);
 
 /// <summary>A group that gives a project member a role.</summary>
 /// <param name="GroupId">The server group.</param>
@@ -64,6 +91,121 @@ public sealed class ProjectService(
         if (role < minimum)
             throw new GearsException(GearsError.Forbidden, $"This needs the {minimum} role on {project.Name}.");
         return new ProjectAccess(project, role.Value);
+    }
+
+    /// <summary>
+    /// A project's app in one environment, for <paramref name="user"/> (AU11): as a member, with
+    /// their role; as someone given the app (<see cref="AppGrant"/>), as a Viewer; or, where the
+    /// endpoint takes it (<paramref name="signedIn"/>), as anyone signed in, as a Viewer of only
+    /// the pages open to everyone. Neither of the last two reaches past Viewer.
+    /// </summary>
+    /// <exception cref="GearsException">Not found (also when it isn't theirs), or not allowed.</exception>
+    public ProjectAccess App(GearsUser user, Key projectId, EnvironmentSlug environment, ProjectRole minimum = ProjectRole.Viewer, bool signedIn = false)
+    {
+        var project = Projects().FirstOrDefault(p => p.Id == projectId)
+            ?? throw new GearsException(GearsError.NotFound, "No such project.");
+        if (RoleOf(user, project.Id, Members()) is { } role)
+            return role < minimum ? throw new GearsException(GearsError.Forbidden, $"This needs the {minimum} role on {project.Name}.") : new ProjectAccess(project, role);
+        var audience = Granted(user.Id, project.Id, environment) ? AppAudience.Granted : signedIn ? AppAudience.SignedIn : (AppAudience?)null;
+        if (audience is null)
+            throw new GearsException(GearsError.NotFound, "No such project.");
+        if (minimum > ProjectRole.Viewer)
+            throw new GearsException(GearsError.Forbidden, $"This needs the {minimum} role on {project.Name}.");
+        return new ProjectAccess(project, ProjectRole.Viewer, audience);
+    }
+
+    /// <summary>
+    /// The apps <paramref name="user"/> can open (AU11): every environment of the projects they're
+    /// on, and the environments given them or their server groups. Pages open to anyone signed in
+    /// aren't listed: their addresses are shared.
+    /// </summary>
+    public IReadOnlyList<AppView> Apps(GearsUser user)
+    {
+        var members = Members();
+        var given = GrantsOf(user.Id).ToLookup(g => g.ProjectId);
+        List<AppView> apps = [];
+        foreach (var project in Projects())
+        {
+            if (RoleOf(user, project.Id, members) is not null)
+                apps.Add(new AppView(project, [.. environments.List(project).Select(e => e.Slug)], true));
+            else if (given[project.Id].Any())
+            {
+                var slugs = given[project.Id].Select(g => g.Environment).ToHashSet(StringComparer.Ordinal);
+                var existing = environments.List(project).Select(e => e.Slug).Where(s => slugs.Contains(s.Value)).ToList();
+                if (existing.Count > 0)
+                    apps.Add(new AppView(project, existing, false));
+            }
+        }
+        return [.. apps.OrderBy(a => a.Project.Name, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>Whether a user, or the server groups they're in, was given the environment's app.</summary>
+    public bool Granted(Key userId, Key projectId, EnvironmentSlug environment)
+        => GrantsOf(userId).Any(g => g.ProjectId == projectId && g.Environment == environment.Value);
+
+    /// <summary>The project's app grants (AU11). Anyone on the project can see them.</summary>
+    public IReadOnlyList<AppGrantView> AppGrants(GearsUser caller, Key projectId)
+    {
+        var project = Get(caller, projectId).Project;
+        var users = db.Find<GearsUser>(q => q.ToList()).ToDictionary(u => u.Id.ToString());
+        var groups = db.Find<ServerGroup>(q => q.ToList()).ToDictionary(g => g.Id.ToString());
+        var members = db.Find<ServerGroupMember>(q => q.ToList()).ToLookup(m => m.GroupId.ToString());
+        return [.. db.Find<AppGrant>(q => q.Where(g => g.ProjectId == project.Id).ToList())
+            .Select(g => g.UserId is { } u && users.TryGetValue(u, out var user)
+                ? new AppGrantView(g.Id.ToString(), g.Environment, user.Id.ToString(), null, user.Name, user.Email, 0)
+                : g.GroupId is { } id && groups.TryGetValue(id, out var group)
+                    ? new AppGrantView(g.Id.ToString(), g.Environment, null, group.Id.ToString(), group.Name, null, members[group.Id.ToString()].Count())
+                    : null)
+            .OfType<AppGrantView>()
+            .OrderBy(g => g.Environment, StringComparer.Ordinal).ThenBy(g => g.GroupId is null).ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>
+    /// Gives a user or a server group one environment's app (AU11). Owners only. Given again, it's
+    /// the same grant. It takes no seat: they open the app as Viewers.
+    /// </summary>
+    /// <exception cref="GearsException">Not allowed, no such environment, user or group, or neither or both named.</exception>
+    public AppGrantView AddAppGrant(GearsUser caller, Key projectId, EnvironmentSlug environment, Key? userId, Key? groupId)
+    {
+        licenses.EnsureWritable();
+        var project = Get(caller, projectId, ProjectRole.Owner).Project;
+        if (!environments.Exists(project, environment))
+            throw new GearsException(GearsError.NotFound, $"There's no {environment} environment.");
+        if ((userId is null) == (groupId is null))
+            throw new GearsException(GearsError.Validation, "Give the app to a user or to a group.");
+        if (userId is { } u && db.Find<GearsUser>(q => q.FirstOrDefault(x => x.Id == u)) is null)
+            throw new GearsException(GearsError.NotFound, "No such user.");
+        if (groupId is { } g && db.Find<ServerGroup>(q => q.FirstOrDefault(x => x.Id == g)) is null)
+            throw new GearsException(GearsError.NotFound, "No such group.");
+        var user = userId?.ToString();
+        var group = groupId?.ToString();
+        var existing = db.Find<AppGrant>(q => q.Where(x => x.ProjectId == project.Id).ToList())
+            .FirstOrDefault(x => x.Environment == environment.Value && x.UserId == user && x.GroupId == group);
+        var grant = existing ?? db.Insert(new AppGrant { ProjectId = project.Id, Environment = environment.Value, UserId = user, GroupId = group });
+        return AppGrants(caller, project.Id).First(x => x.Id == grant.Id.ToString());
+    }
+
+    /// <summary>Takes an app grant away (AU11). Owners only.</summary>
+    /// <exception cref="GearsException">Not allowed, or no such grant.</exception>
+    public void RemoveAppGrant(GearsUser caller, Key projectId, Key grantId)
+    {
+        licenses.EnsureWritable();
+        var project = Get(caller, projectId, ProjectRole.Owner).Project;
+        var grant = db.Find<AppGrant>(q => q.FirstOrDefault(x => x.Id == grantId));
+        if (grant is null || grant.ProjectId != project.Id)
+            throw new GearsException(GearsError.NotFound, "No such app grant.");
+        db.Delete(grant);
+    }
+
+    /// <summary>The app grants a user has: their own, and their server groups'.</summary>
+    private List<AppGrant> GrantsOf(Key userId)
+    {
+        var grants = db.Find<AppGrant>(q => q.ToList()).ToList();
+        if (grants.Count == 0)
+            return grants;
+        var user = userId.ToString();
+        var groups = db.Find<ServerGroupMember>(q => q.Where(m => m.UserId == userId).ToList()).Select(m => m.GroupId.ToString()).ToHashSet(StringComparer.Ordinal);
+        return [.. grants.Where(g => g.UserId == user || g.GroupId is { } id && groups.Contains(id))];
     }
 
     /// <summary>Creates a project, making <paramref name="creator"/> its Owner.</summary>
@@ -212,6 +354,10 @@ public sealed class ProjectService(
         var names = db.Find<EnvironmentGroupMap>(q => q.ToList()).Where(m => m.ProjectId == project.Id).ToList();
         if (names.Count > 0)
             db.Delete<EnvironmentGroupMap>(names);
+        // Its apps given to people who aren't on it (AU11).
+        var grants = db.Find<AppGrant>(q => q.Where(g => g.ProjectId == project.Id).ToList()).ToList();
+        if (grants.Count > 0)
+            db.Delete<AppGrant>(grants);
         var queries = db.Find<SavedQuery>(q => q.ToList()).Where(q => q.ProjectId == project.Id).ToList();
         if (queries.Count > 0)
             db.Delete<SavedQuery>(queries);

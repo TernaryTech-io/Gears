@@ -180,7 +180,10 @@ internal static class AppProxy
         ProjectService projects, AppHostManager hosts, ApiKeyService keys, UserService users, ApiAccess access, IHttpForwarder forwarder)
     {
         var read = Reads.Contains(context.Request.Method, StringComparer.OrdinalIgnoreCase) || IsQuery(context.Request.Method, segments);
-        var caller = Caller(context, projectId, environment, read, projects, keys, users);
+        // A record created with a form people who only view may submit (AU11): the form is named,
+        // and the caller needs only to view (anyone signed in, on a page open to everyone).
+        var form = !read && !context.Request.Headers.ContainsKey("Authorization") ? Submissions.Parse(context.Request.Headers[Submissions.Header]) : null;
+        var caller = Caller(context, projectId, environment, read || form is not null, projects, keys, users, signedIn: form is not null);
 
         if (segments.Length >= 3 && segments[0].Equals("api", StringComparison.OrdinalIgnoreCase) && segments[2].Equals("builder", StringComparison.OrdinalIgnoreCase))
             throw new GearsException(GearsError.Forbidden, "Gears manages the database, so the app's builder routes aren't available.");
@@ -188,6 +191,8 @@ internal static class AppProxy
         // Keys reach only the API, and only what the API Builder offers; the app's own pages reach everything.
         // A file's models aren't in the app: Gears answers them, read only (and a database's, on a commit before their code).
         var call = ApiCall.Of(context.Request.Method, segments);
+        if (form is not null && caller.Level < ProjectRole.Editor)
+            await SubmittedAsync(context, caller, environment, form, call, segments, access);
         if (caller.ByKey && call is null)
             throw new GearsException(GearsError.NotFound, "Api Keys reach the app's API: /{environment}/api/{interface}/{model}.");
         var external = call is null ? null : await access.CheckAsync(caller.Project, environment, segments[1], call, caller.ByKey, context.RequestAborted);
@@ -230,7 +235,38 @@ internal static class AppProxy
     /// whether by an Api Key, and the Gears user (none for a service key).
     /// </summary>
     /// <param name="Level">Their role on the project; <see langword="null"/> for a service key.</param>
-    private sealed record AppCaller(GearsProject Project, string Who, string Role, bool ByKey = false, Key? User = null, ProjectRole? Level = null);
+    private sealed record AppCaller(GearsProject Project, string Who, string Role, bool ByKey = false, Key? User = null, ProjectRole? Level = null,
+        AppAudience? Audience = null);
+
+    /// <summary>The most a form's record may be, as the app's API is sent it.</summary>
+    private const int MostSubmitted = 1024 * 1024;
+
+    /// <summary>
+    /// A record created by someone who only views, with a form that lets them (AU11,
+    /// <see cref="Pages.SubmitRules"/>): it must be a create of the form's model, on the page or module
+    /// they may open, and only the form's inputs' fields go on to the app.
+    /// </summary>
+    private static async Task SubmittedAsync(HttpContext context, AppCaller caller, EnvironmentSlug environment, Submissions.Where where, ApiCall? call,
+        string[] segments, ApiAccess access)
+    {
+        if (call is not { Operation: ApiOperation.Create, Relation: null } || segments.Length != 3 || !HttpMethods.IsPost(context.Request.Method))
+            throw new GearsException(GearsError.Forbidden, "A form people who only view submit creates a record, and nothing else.");
+        var (form, item) = await Submissions.FormAsync(new ProjectAccess(caller.Project, caller.Level!.Value, caller.Audience), environment, where, context,
+            context.RequestAborted);
+        var models = await access.ModelsOfAsync(caller.Project, environment, call, context.RequestAborted);
+        if (models.Count != 1 || !string.Equals(models[0].Model, item.Model, StringComparison.OrdinalIgnoreCase))
+            throw new GearsException(GearsError.Forbidden, $"{form.Name} creates {item.Model} records, and nothing else.");
+        var body = await PageEndpoints.ReadBodyAsync(context, MostSubmitted, context.RequestAborted);
+        if (System.Text.Json.Nodes.JsonNode.Parse(body.Length == 0 ? "{}"u8 : body) is not System.Text.Json.Nodes.JsonObject record)
+            throw new GearsException(GearsError.Validation, "Send the record as a JSON object.");
+        var fields = Pages.SubmitRules.Fields(form);
+        foreach (var name in record.Select(p => p.Key).Where(k => !fields.Contains(k)).ToList())
+            record.Remove(name);
+        var sent = System.Text.Encoding.UTF8.GetBytes(record.ToJsonString());
+        context.Request.Body = new MemoryStream(sent);
+        context.Request.ContentLength = sent.Length;
+        context.Request.ContentType = "application/json";
+    }
 
     /// <summary>
     /// The caller's User Groups in the environment, as <c>X-Gears-Groups</c> carries them (File-Storage-Plan
@@ -247,12 +283,14 @@ internal static class AppProxy
     /// <item>an Api Key (<c>Bearer gak_…</c>) for this project and environment: a service key acts as
     /// the service; a user key as its maker, within their current role;</item>
     /// <item>a CLI token (<c>Bearer gears_…</c>) is refused: it signs in to Gears, not to apps;</item>
-    /// <item>otherwise the Studio's sign-in: the app's own pages, within the user's role.</item>
+    /// <item>otherwise the Studio's sign-in: the app's own pages, within the user's role (or as a
+    /// Viewer, for someone given the app, AU11).</item>
     /// </list>
     /// Reading needs Viewer and anything else Editor; a service key may do both.
     /// </summary>
+    /// <param name="signedIn">Whether anyone signed in may call (a form open to everyone, AU11): checked by the form after.</param>
     private static AppCaller Caller(HttpContext context, Key projectId, EnvironmentSlug environment, bool read,
-        ProjectService projects, ApiKeyService keys, UserService users)
+        ProjectService projects, ApiKeyService keys, UserService users, bool signedIn = false)
     {
         var minimum = read ? ProjectRole.Viewer : ProjectRole.Editor;
         var header = context.Request.Headers.Authorization.ToString();
@@ -282,9 +320,10 @@ internal static class AppProxy
         }
         if (header.StartsWith("Bearer " + AccessTokenService.TokenPrefix, StringComparison.Ordinal))
             throw new GearsException(GearsError.Forbidden, "CLI access tokens don't reach apps. Make an Api Key for this environment (Api Builder, Api Keys).");
+        // The Studio's sign-in: a member, or someone given the environment's app (AU11), as a Viewer.
         var user = context.CurrentUser();
-        var signedIn = projects.Get(user, projectId, minimum);
-        return new AppCaller(signedIn.Project, user.Id.ToString(), signedIn.Role.ToString(), User: user.Id, Level: signedIn.Role);
+        var opened = projects.App(user, projectId, environment, minimum, signedIn);
+        return new AppCaller(opened.Project, user.Id.ToString(), opened.Role.ToString(), User: user.Id, Level: opened.Role, Audience: opened.App);
     }
 
     /// <summary>A query on an external model, as the app's <c>POST …/query</c> takes it.</summary>

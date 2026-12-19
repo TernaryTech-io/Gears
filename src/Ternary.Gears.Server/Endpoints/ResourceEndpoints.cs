@@ -125,6 +125,20 @@ internal static class ResourceEndpoints
         projects.MapGet("", (ProjectService service, HttpContext context) =>
             Results.Ok(service.List(context.CurrentUser()).Select(ProjectDto.From)));
 
+        // The apps the caller can open (AU11), for the Apps page; Studio says whether the Studio is
+        // theirs too (an admin, or on a project).
+        api.MapGet("/apps", (ProjectService service, Workspaces.EnvironmentService environments, HttpContext context) =>
+        {
+            var user = context.CurrentUser();
+            var apps = service.Apps(user);
+            return Results.Ok(new AppsDto(user.IsAdmin || apps.Any(a => a.Member), [.. apps.Select(a =>
+            {
+                var names = environments.List(a.Project).ToDictionary(e => e.Slug, e => e.Name);
+                return new AppListDto(a.Project.Id.ToString(), a.Project.Name, a.Project.Description, a.Member,
+                    [.. a.Environments.Select(e => new RuntimeEnvironment(e, names.GetValueOrDefault(e, e.Value)))]);
+            })]));
+        }).RequireAuthorization();
+
         projects.MapGet("/providers", () => Results.Ok(ProjectService.ProjectProviders.Select(p => new
         {
             provider = p,
@@ -191,6 +205,19 @@ internal static class ResourceEndpoints
         projects.MapDelete("/{id}/groups/{groupId}", (string id, string groupId, ProjectService service, HttpContext context) =>
         {
             service.RemoveGroupRole(context.CurrentUser(), ParseKey(id, "project"), ParseKey(groupId, "group"));
+            return Results.NoContent();
+        });
+
+        // Apps given to people who aren't on the project (AU11): anyone on it sees them; Owners give them.
+        projects.MapGet("/{id}/app-grants", (string id, ProjectService service, HttpContext context) =>
+            Results.Ok(service.AppGrants(context.CurrentUser(), ParseKey(id, "project"))));
+        projects.MapPost("/{id}/app-grants", (string id, AppGrantRequest request, ProjectService service, HttpContext context) =>
+            Results.Ok(service.AddAppGrant(context.CurrentUser(), ParseKey(id, "project"), HostingEndpoints.Kind(request.Environment ?? string.Empty),
+                string.IsNullOrEmpty(request.UserId) ? null : ParseKey(request.UserId, "user"),
+                string.IsNullOrEmpty(request.GroupId) ? null : ParseKey(request.GroupId, "group"))));
+        projects.MapDelete("/{id}/app-grants/{grantId}", (string id, string grantId, ProjectService service, HttpContext context) =>
+        {
+            service.RemoveAppGrant(context.CurrentUser(), ParseKey(id, "project"), ParseKey(grantId, "app grant"));
             return Results.NoContent();
         });
 

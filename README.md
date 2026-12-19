@@ -76,6 +76,12 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
       unless an environment maps it to others (the environment's Groups card), so Development's
       Finance can be a group of testers.
     - Groups made per environment before this convert at start.
+  - **Apps for people who aren't on the project:** a project's Members page gives an
+    environment's app to users or groups (App access). They open it as Viewers, take no seat,
+    and land on an Apps page with nothing of the Studio.
+    - A page can be open to anyone signed in to Gears (the Navigation Builder), view only.
+    - A form in Create mode can let viewers submit it ("Viewers can submit"), with its file
+      inputs' uploads.
     - Once a provider has mappings, it creates and lets in only people it created who are in a
       mapped group, unless it's set to let everyone in.
   - **Logout:**

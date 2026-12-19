@@ -6,7 +6,11 @@ namespace Ternary.Gears.Files;
 /// <summary>Who's using the files: their role in the project and their User Groups in the environment.</summary>
 /// <param name="Role">Their role.</param>
 /// <param name="Groups">Their groups' names in the environment.</param>
-public sealed record FileCaller(ProjectRole Role, IReadOnlyList<string> Groups);
+/// <param name="Submitting">
+/// Someone who only views, uploading into a form that lets them submit it (Authentication plan
+/// AU11): they may add files as well as see them, and nothing more. Category grants still apply.
+/// </param>
+public sealed record FileCaller(ProjectRole Role, IReadOnlyList<string> Groups, bool Submitting = false);
 
 /// <summary>
 /// File Category grants enforced in the catalog (File-Storage-Plan S6b step 4), for one caller.
@@ -53,7 +57,7 @@ public sealed class CategoryRules : IFileRules
     /// <summary>What the caller may do in a category: their grants', capped by their role; with no grants there, their role's.</summary>
     public FilePermissions In(string? category)
     {
-        var cap = Cap(_caller.Role);
+        var cap = Cap(_caller);
         if (category is null || !_byCategory.TryGetValue(category, out var grants))
             return cap;
         var role = _caller.Role.ToString();
@@ -128,9 +132,9 @@ public sealed class CategoryRules : IFileRules
         return FileVisibility.Of(types, unclassified: In(FileCategories.Unclassified).See);
     }
 
-    private static FilePermissions Cap(ProjectRole role) => role >= ProjectRole.Editor
+    private static FilePermissions Cap(FileCaller caller) => caller.Role >= ProjectRole.Editor
         ? new FilePermissions(true, true, true, true, true, true)
-        : new FilePermissions(true, false, false, false, false, false);
+        : new FilePermissions(true, caller.Submitting, false, false, false, false);
 
     private void Need(FileChange change, string? category, bool allowed, string verb)
     {

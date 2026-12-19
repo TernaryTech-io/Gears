@@ -11,22 +11,23 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { BreadcrumbItem, DropdownItem, NavItem } from '@ternarytech-io/gears-ui'
-import { api, errorText, filesPageName, type ComponentCatalog, type EnvironmentInfo, type EnvironmentSlug, type Project, type Runtime } from '../api'
+import { api, errorText, filesPageName, type ComponentCatalog, type EnvironmentSlug, type Runtime, type RuntimeEnvironment } from '../api'
 import { withDefaults as themeWithDefaults } from '../appTheme'
 import { arrange, defaultPageIcon, menuPages, type MenuNode } from '../appNavigation'
 import BuiltPage from '../components/runtime/page/BuiltPage.vue'
 import AppFilesPage from '../components/runtime/AppFilesPage.vue'
 import { initials } from '../format'
-import { session } from '../session'
+import { session, signOut } from '../session'
 
 const props = defineProps<{ id: string; environment?: string; page?: string }>()
 const router = useRouter()
 
 const environment = computed<EnvironmentSlug>(() => props.environment?.toLowerCase() || 'development')
-const environments = ref<EnvironmentInfo[]>([])
+// The environments whose apps the caller can open (all of a member's; AU11, only those given), from the runtime.
+const environments = ref<RuntimeEnvironment[]>([])
 const environmentName = computed(() => environments.value.find(e => e.slug === environment.value)?.name ?? environment.value)
 const isDevelopment = computed(() => environment.value === 'development')
-const project = ref<Project | null>(null)
+const project = ref<{ id: string; name: string } | null>(null)
 const runtime = ref<Runtime | null>(null)
 const catalog = ref<ComponentCatalog | null>(null)
 const error = ref('')
@@ -116,18 +117,21 @@ const environmentItems = computed<DropdownItem[][]>(() => [
   }))]
 ])
 const userItems = computed<DropdownItem[][]>(() => [
-  [{ type: 'label', label: session.user?.name ?? '', description: runtime.value?.role }],
-  [{ label: 'Back to the Studio', icon: 'arrow-back-up', to: `/projects/${props.id}/pages` }]
+  [{ type: 'label', label: session.user?.name ?? '', description: runtime.value?.audience ? 'Viewer' : runtime.value?.role }],
+  // Someone given the app (AU11) has no Studio here: their apps, and signing out.
+  runtime.value?.audience
+    ? [{ label: 'Your apps', icon: 'apps', to: '/apps' }, { label: 'Sign out', icon: 'logout', onSelect: () => { void signOut().then(() => router.push({ name: 'login' })) } }]
+    : [{ label: 'Back to the Studio', icon: 'arrow-back-up', to: `/projects/${props.id}/pages` }]
 ])
 
 async function load() {
   try {
-    const [p, r, list, types] = await Promise.all([project.value?.id === props.id ? project.value : api.project(props.id), api.runtime(props.id, environment.value),
-      environments.value.length ? environments.value : api.environments(props.id), catalog.value ?? api.componentCatalog()])
+    // The runtime says what the app is and where else it opens: people given an app (AU11) can't read the project's Studio side.
+    const [r, types] = await Promise.all([api.runtime(props.id, environment.value), catalog.value ?? api.componentCatalog()])
     catalog.value = types
-    project.value = p
+    project.value = { id: props.id, name: r.project ?? 'App' }
     runtime.value = r
-    environments.value = list
+    environments.value = r.environments ?? [{ slug: r.environment, name: r.environment }]
     error.value = ''
   } catch (e) {
     error.value = errorText(e, 'The app could not be loaded.')

@@ -1472,7 +1472,13 @@ public static class ComponentCatalog
                     Default = "Reset", MaxLength = 50, Bindable = true, ShowWhen = new("showFooter", ["true"]), Help = "Cancel, say. Empty for no second button."
                 },
                 new("refreshAfterSave", "Refresh after saving", Interaction, PropertyKind.Boolean) { Default = true, Help = "The page's data items on its model load again." },
-                new("clearAfterCreate", "Clear after creating", Interaction, PropertyKind.Boolean) { Default = true, Help = "Ready for the next record." }
+                new("clearAfterCreate", "Clear after creating", Interaction, PropertyKind.Boolean) { Default = true, Help = "Ready for the next record." },
+                new(SubmitRules.ViewersCanSubmit, "Viewers can submit", Interaction, PropertyKind.Boolean)
+                {
+                    Default = false, ShowWhen = new("mode", ["create"]),
+                    Help = "People who only view can submit it too: Viewers, people given the app, and anyone signed in on a page open to everyone. "
+                        + "They create records with it, setting only its inputs' fields, and upload into its file inputs (up to 16 MB a file)."
+                }
             ],
             [
                 new("submit", "Submit", "Submit is pressed (or submit() called). The record's saved after it, if every input is fine."),

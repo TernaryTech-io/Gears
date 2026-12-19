@@ -106,6 +106,15 @@ public sealed record GroupRequest(string Name, string? Description);
 /// <summary>The role a server group gives on a project.</summary>
 public sealed record GroupRoleRequest(ProjectRole Role);
 
+/// <summary>An environment's app for a user or a server group (AU11): name one.</summary>
+public sealed record AppGrantRequest(string? Environment, string? UserId, string? GroupId);
+
+/// <summary>The apps someone can open (AU11); <paramref name="Studio"/> when the Studio is theirs too (an admin, or on a project).</summary>
+public sealed record AppsDto(bool Studio, IReadOnlyList<AppListDto> Apps);
+
+/// <summary>An app someone can open: the project, whether they're on it, and the environments whose apps they open.</summary>
+public sealed record AppListDto(string ProjectId, string Name, string? Description, bool Member, IReadOnlyList<RuntimeEnvironment> Environments);
+
 /// <summary>The server groups a group name stands for in an environment: none for nobody.</summary>
 public sealed record GroupMapRequest(IReadOnlyList<string> GroupIds);
 

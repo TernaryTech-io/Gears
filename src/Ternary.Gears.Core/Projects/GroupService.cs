@@ -118,6 +118,7 @@ public sealed partial class GroupService(IDataSourceProvider<IGearsRecord, Key> 
         DeleteAll(db.Find<ServerGroupMember>(q => q.ToList()).Where(m => m.GroupId == group.Id).ToList());
         DeleteAll(roles.Where(r => r.GroupId == group.Id).ToList());
         DeleteAll(db.Find<EnvironmentGroupMap>(q => q.ToList()).Where(m => m.GroupId == group.Id).ToList());
+        DeleteAll(db.Find<AppGrant>(q => q.ToList()).Where(g => g.GroupId == key).ToList());
         DeleteAll(db.Find<GroupMapping>(q => q.Where(m => m.GroupId == key).ToList()).ToList());
         db.Delete(group);
     }

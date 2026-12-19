@@ -65,6 +65,7 @@ async function login() {
       return
     }
     session.user = answer
+    session.studio = null
     await signedIn()
   } catch (e) {
     error.value = errorText(e, 'Sign-in failed.')
@@ -78,6 +79,7 @@ async function loginWithCode() {
   busy.value = true
   try {
     session.user = await api.loginWithCode(challenge.value, code.value.trim())
+    session.studio = null
     await signedIn()
   } catch (e) {
     error.value = errorText(e, 'That code isn\'t right.')

@@ -323,10 +323,22 @@ renamed login still finds the same user.
 
 ### AU11: App sign-in for people who aren't project members (issue #6)
 
-- Today only users with a project role can open an app. With SSO, a provider's mapping can give
-  people a Viewer role and User Groups without anyone adding them by hand.
-- Left to decide here: whether an environment can let in any signed-in user of a provider,
-  without a mapping (a "public to the organization" app).
+- Today only users with a project role can open an app, and a role (even Viewer) also opens the
+  project in the Studio: its models, repository, pipelines and AI. AU12's group roles let a
+  provider's mapping give that role without anyone adding people by hand.
+- Decided 2026-12-19 (decision 12), built in three steps:
+  1. **App grants.** A project's Owners give users or server groups one environment's app.
+     - Granted people count as Viewers inside that app only: its pages, their data, the Files
+       page and the app's API. The Studio's project endpoints still need a project role.
+     - They take no seat. An Apps page lists the apps someone can open; app-only people land
+       there, and the Studio's menus are hidden from them.
+  2. **Pages open to everyone signed in.** A page's access in the App Builder's menu settings
+     can be "anyone signed in to Gears", view only. Such a person reaches only those pages and
+     what they show; they aren't listed on the Apps page, so the page's address is shared.
+  3. **Submitting without edit rights.** A form can let people who only view submit it (new
+     records, with its file inputs' uploads), and Record files can let them add files. The
+     server checks the component, the page and the fields on each call.
+- Later, not in AU11: pages anyone can open without signing in.
 
 ### AU12: Groups on the server
 
@@ -388,7 +400,7 @@ section, and projects only map them. Decided the same day (decision 10).
 - AU6 (SAML) after AU4, so it reuses the mappings.
 - AU12 (asked for and built 2026-12-19), before AU9 (SCIM fills server groups) and AU11 (apps for
   non-members reuse the groups).
-- AU9 and AU10 built 2026-12-19; AU11 is later.
+- AU9, AU10 and AU11 built 2026-12-19.
 
 ## Decisions to make
 
@@ -434,6 +446,18 @@ section, and projects only map them. Decided the same day (decision 10).
       provider's memberships removed; their history and what they own stay;
     - SCIM creates users before their first sign-in, linked to the provider by its id, whether
       or not just-in-time is on.
+12. **App-only people (AU11).** *Decided by the user, 2026-12-19:*
+    - **Grants:** a project gives users or server groups access to one environment's app (for
+      example Production only). It reaches that app and nothing of the project in the Studio.
+    - **Rights:** they view data, and take no seat. They can submit a form or upload a document
+      only where a builder allows it, on that form or file component.
+    - **Everyone signed in:** a page can be opened by anyone signed in to Gears, view only. It's
+      off by default and turned on per page, for a shared dashboard, a landing page or a
+      contact form.
+    - **Later, not in AU11:** pages anyone can open without signing in. Which components such
+      a page may hold needs its own planning.
+    - **Landing:** app-only people land on an Apps page listing the apps they can open; the
+      Studio's project pages and builder menus are hidden from them.
 
 ## Testing
 
@@ -458,7 +482,7 @@ section, and projects only map them. Decided the same day (decision 10).
 | AU8 | The CLI with SSO | built, 2026-12-19 (see the log). The exit check with a Pocket ID user by hand is still to do |
 | AU9 | SCIM provisioning | built, 2026-12-19 (see the log). Trying it with Pocket ID and Entra by hand is still to do |
 | AU10 | A second factor for passwords | built, 2026-12-19 (see the log). Trying it with an authenticator app by hand is still to do |
-| AU11 | App sign-in for non-members | later |
+| AU11 | App sign-in for non-members | built, 2026-12-19 (see the log). Trying it in the Studio by hand is still to do |
 | AU12 | Groups on the server | built, 2026-12-19 (see the log). Trying it in the Studio by hand is still to do |
 
 ## Log
@@ -1166,3 +1190,57 @@ section, and projects only map them. Decided the same day (decision 10).
     the gate, set up before anything else, an admin's reset.
 - **Not done:** passkeys (later, perhaps); the code step for `gears login`, which signs in
   through the browser anyway (AU8).
+
+### AU11: app sign-in for people who aren't project members (built 2026-12-19)
+
+- **Access to one app** (`ProjectService.App`, `ProjectAccess.App`): a project member gets their
+  role, as before. Someone given the environment's app gets Viewer, with the audience `Granted`.
+  Where an endpoint takes it, anyone signed in gets Viewer with the audience `SignedIn`. Neither
+  reaches past Viewer.
+- **Grants** (`AppGrant`, table `gears_app_grants`): an environment's app for a user or a
+  server group, at `/api/projects/{id}/app-grants`. Owners give them; anyone on the project sees
+  them. Every edition, no seat.
+  - A project's deletion takes its grants, and a group's takes the group's.
+  - Members → App access on the project's Members page: a group or a user, and an environment.
+- **What reaches the app:** the runtime, saved pages' data and `record()` reads, the files kept
+  with the pages, the logo, page actions, the Files page and its explorer (`FileEndpoints.At`
+  with `app`), and the app's API through the proxy. Everything else, the Studio's project
+  endpoints included, still needs a project role. File share links stay members'.
+- **The runtime** now says the project's name, the environments the caller can switch between
+  (a member's every one, someone given apps theirs) and the audience. The app view reads these
+  from it, not from the project's endpoints.
+- **Pages open to everyone signed in** (`AppNavigation.SignedIn`, `.gears/navigation.json`):
+  - set in the Navigation Builder's "Who can open it" as "Anyone signed in to Gears";
+  - not the Files page, and not with groups too; renaming and deleting a page keeps the list in step;
+  - anyone signed in gets only those pages, the modules they place and their data. The footer,
+    page files and the logo need the app to have such a page. Nothing else: the Files page, file
+    content, the app's API (but forms, below), page actions, the Studio;
+  - members and people given the app open them too, whatever their groups;
+  - such pages aren't listed on the Apps page: their address is shared.
+- **Forms people who only view can submit** (`SubmitRules`, the Form's "Viewers can submit",
+  Create mode only):
+  - the runtime sends the form's place with the record (`X-Gears-Form: page=…&component=…`, or
+    `module=…`), and with its file inputs' uploads (the same as query values);
+  - the proxy checks the form is on a page the caller may open, that the call creates a record
+    of its model and nothing else, and passes on only its inputs' fields;
+  - an upload must carry the input's tag and storage, into no folder. The file catalog then lets
+    the caller add files (`FileCaller.Submitting`), with File Category grants still applying;
+  - model group grants still apply to the create.
+- **Apps page** (`/apps`, `GET /api/apps`): the apps someone can open, every environment of their
+  projects and the environments given them. Someone on no project (and not an admin) lands there,
+  with one app opening at once. Their shell shows only Apps and Account, and the app's user menu
+  has "Your apps" and "Sign out" in place of "Back to the Studio".
+- **Tests:**
+  - `AppGrantTests` (no build): grants, the runtime and the Apps list, the Studio refused, the
+    files and the proxy reached; pages open to everyone signed in, with the rest refused.
+  - `AppSubmitTests` (integration): forms, refusals, uploads.
+  - `SubmitRulesTests` (Core).
+- **Not done:**
+  - Record files' "Add files" for people who only view: it links a file to an existing record,
+    which needs its own check of which records.
+  - Uploads over 16 MB from them: the chunked path is still Editors'.
+  - A form whose new record is linked to a parent item: the link is an edit.
+  - Relation inputs that look records up, for someone only signed in: the app's API isn't theirs
+    to read.
+  - Grants in project export and import.
+  - Pages anyone can open without signing in (decision 12: later).

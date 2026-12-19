@@ -23,6 +23,7 @@ import SchedulesPanel from '../components/SchedulesPanel.vue'
 import EnvironmentsPanel from '../components/EnvironmentsPanel.vue'
 import GroupsPanel from '../components/GroupsPanel.vue'
 import GroupRolesPanel from '../components/GroupRolesPanel.vue'
+import AppGrantsPanel from '../components/AppGrantsPanel.vue'
 import HistoryPanel from '../components/HistoryPanel.vue'
 import ModelDesigner from '../components/ModelDesigner.vue'
 import ProjectDashboard from '../components/dashboard/ProjectDashboard.vue'
@@ -270,6 +271,7 @@ async function destroy() {
         </template>
       </TCard>
       <GroupRolesPanel :project-id="id" :is-owner="isOwner" :role-items="roleItems" @changed="load" />
+      <AppGrantsPanel :project-id="id" :is-owner="isOwner" />
       <GroupsPanel :project-id="id" :members="members" :is-owner="isOwner" />
       </div>
 

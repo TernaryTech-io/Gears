@@ -1189,6 +1189,8 @@ export interface AppTheme {
 export interface AppMenuItem { name: string; children: AppMenuItem[] }
 export interface AppNavigation {
   menu: AppMenuItem[]; hidden: string[]; access: Record<string, string[]>; files?: AppFilesPage | null
+  /** Pages anyone signed in to Gears can open, to view (AU11): a shared dashboard, a landing page, a contact form. */
+  signedIn?: string[]
   /** Each page's header is a breadcrumb trail by its place in the menu, ending in its title. */
   breadcrumbs?: boolean
 }
@@ -1327,7 +1329,22 @@ export interface Runtime {
   groups?: string[] | null
   /** The built-in Files page, when the app has one and the caller may open it; `api` is the app's routes under its address (`api/{interface}`). */
   files?: { title: string; icon: string; api: string } | null
+  /** The project's name. */
+  project?: string | null
+  /** The environments whose apps the caller can open, to switch between (AU11: someone given apps, only theirs). */
+  environments?: RuntimeEnvironment[] | null
+  /** How the caller, who isn't on the project, opens the app (AU11); null for a member. */
+  audience?: AppAudience | null
 }
+
+/** An environment whose app the caller can open. */
+export interface RuntimeEnvironment { slug: EnvironmentSlug; name: string }
+/** How someone who isn't on a project opens its app (AU11): given it, or only signed in (the pages open to everyone). */
+export type AppAudience = 'Granted' | 'SignedIn'
+/** An app someone can open (AU11): `member` when they're on the project too. */
+export interface AppListItem { projectId: string; name: string; description: string | null; member: boolean; environments: RuntimeEnvironment[] }
+/** An environment's app given to a user or a server group (AU11). */
+export interface AppGrant { id: string; environment: EnvironmentSlug; userId: string | null; groupId: string | null; name: string; email: string | null; members: number }
 
 // Data components (see PageDataService.cs): the page's data items, what a component reads of one, and its rows.
 /**
@@ -1602,7 +1619,8 @@ export function appStubOf(projectId: string): Promise<string> {
  * A call to an environment's app through the Gears proxy (/apps/{environment}/{stub}/…). Its
  * errors are Gears problems (no access, not running) or the app's own `{ detail }`.
  */
-async function appRequest<T>(projectId: string, environment: EnvironmentSlug, path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+async function appRequest<T>(projectId: string, environment: EnvironmentSlug, path: string, method = 'GET', body?: unknown, signal?: AbortSignal,
+  extra?: Record<string, string>): Promise<T> {
   const address = await appAddress(projectId, environment)
   // A file's content (a Blob) or a form goes as it is; anything else as JSON.
   const raw = body instanceof Blob || body instanceof FormData
@@ -1610,7 +1628,7 @@ async function appRequest<T>(projectId: string, environment: EnvironmentSlug, pa
     method,
     signal,
     credentials: 'same-origin',
-    headers: body === undefined || raw ? {} : { 'Content-Type': 'application/json' },
+    headers: { ...(body === undefined || raw ? {} : { 'Content-Type': 'application/json' }), ...extra },
     body: body === undefined ? undefined : raw ? body as BodyInit : JSON.stringify(body)
   })
   if (response.status === 204) return undefined as T
@@ -1699,8 +1717,9 @@ export const appData = {
     appRequest<AppRecord>(projectId, environment, `${route}/${id}`),
   fetchMany: (projectId: string, environment: EnvironmentSlug, route: string, ids: string[]) =>
     ids.length ? appRequest<AppRecord[]>(projectId, environment, `${route}?${ids.map(i => `id=${encodeURIComponent(i)}`).join('&')}`) : Promise.resolve([]),
-  insert: (projectId: string, environment: EnvironmentSlug, route: string, record: Record<string, unknown>) =>
-    appRequest<AppRecord>(projectId, environment, route, 'POST', record),
+  /** Creates a record; `form` names a form people who only view may submit (AU11), as `page=…&component=…`. */
+  insert: (projectId: string, environment: EnvironmentSlug, route: string, record: Record<string, unknown>, form?: string | null) =>
+    appRequest<AppRecord>(projectId, environment, route, 'POST', record, undefined, form ? { 'X-Gears-Form': form } : undefined),
   update: (projectId: string, environment: EnvironmentSlug, route: string, id: string, record: Record<string, unknown>) =>
     appRequest<AppRecord>(projectId, environment, `${route}/${id}`, 'PUT', record),
   /** Inserts several records at once. */
@@ -1930,6 +1949,13 @@ export const api = {
     request<void>('DELETE', `/projects/${id}/environments/${kind}/groups/${encodeURIComponent(name)}`),
   /** The server groups' roles on a project. */
   groupRoles: (id: string) => request<GroupRole[]>('GET', `/projects/${id}/groups`),
+  // Apps given to people who aren't on the project (AU11): anyone on it reads them, Owners give them.
+  appGrants: (id: string) => request<AppGrant[]>('GET', `/projects/${id}/app-grants`),
+  addAppGrant: (id: string, grant: { environment: EnvironmentSlug; userId?: string | null; groupId?: string | null }) =>
+    request<AppGrant>('POST', `/projects/${id}/app-grants`, grant),
+  removeAppGrant: (id: string, grantId: string) => request<void>('DELETE', `/projects/${id}/app-grants/${grantId}`),
+  /** The apps the caller can open (AU11); `studio` when the Studio is theirs too (an admin, or on a project). */
+  apps: () => request<{ studio: boolean; apps: AppListItem[] }>('GET', '/apps'),
   /** Gives a server group a role on a project. Owners. */
   setGroupRole: (id: string, groupId: string, role: ProjectRole) => request<GroupRole>('PUT', `/projects/${id}/groups/${groupId}`, { role }),
   /** Takes a server group's role on a project away. Owners. */
@@ -2016,13 +2042,14 @@ export const api = {
    * parts (an upload session), so it isn't held whole and a storage's minimum part size is kept.
    * `progress` hears the bytes sent so far.
    */
+  /** `form` names a form people who only view may submit (AU11), as `page=…&component=…`: they upload into its file inputs, up to {@link singleUploadBytes}. */
   uploadFile: async (id: string, kind: EnvironmentSlug, file: File, tags: string[], storage?: string | null, progress?: (sent: number) => void, answer?: FileAnswer | null,
-    folder?: string | null, signal?: AbortSignal) => {
+    folder?: string | null, signal?: AbortSignal, form?: string | null) => {
     const files = `/projects/${id}/environments/${kind}/files`
     if (file.size <= singleUploadBytes) {
       const typed = answer ? `&fileType=${encodeURIComponent(answer.type)}&values=${encodeURIComponent(JSON.stringify(answer.values))}` : ''
       const into = folder ? `&folder=${encodeURIComponent(folder)}` : ''
-      const stored = await request<StoredFile>('POST', `${files}?fileName=${encodeURIComponent(file.name)}${tags.length ? `&tags=${encodeURIComponent(tags.join(','))}` : ''}${storage ? `&storage=${encodeURIComponent(storage)}` : ''}${typed}${into}`, file, signal)
+      const stored = await request<StoredFile>('POST', `${files}?fileName=${encodeURIComponent(file.name)}${tags.length ? `&tags=${encodeURIComponent(tags.join(','))}` : ''}${storage ? `&storage=${encodeURIComponent(storage)}` : ''}${typed}${into}${form ? `&${form}` : ''}`, file, signal)
       progress?.(file.size)
       return stored
     }

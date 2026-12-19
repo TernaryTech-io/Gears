@@ -52,6 +52,8 @@ function apply(navigation: AppNavigation) {
     menu: arrange(all, navigation.menu),
     hidden: navigation.hidden.filter(n => names.has(n)),
     access: Object.fromEntries(Object.entries(navigation.access).filter(([n]) => names.has(n))),
+    // Pages open to anyone signed in (AU11): left out when none, as a menu saved before it came has it.
+    ...(navigation.signedIn?.length ? { signedIn: navigation.signedIn.filter(n => names.has(n)) } : {}),
     files,
     // Kept as saved: left out, the switch showed off and the next save turned breadcrumbs off.
     ...(navigation.breadcrumbs !== undefined ? { breadcrumbs: navigation.breadcrumbs } : {})
@@ -113,6 +115,7 @@ const isFiles = (name: string | null) => name === filesPageName
 const titleOf = (name: string) => pageOf(name)?.title || name
 const hidden = (name: string) => nav.value.hidden.includes(name)
 const limited = (name: string) => name in nav.value.access
+const openToSignedIn = (name: string) => nav.value.signedIn?.includes(name) ?? false
 
 // Where a page is: its list (top level or its parent's sub-pages), its place in it, and its parent.
 function locate(name: string): { list: MenuNode[]; index: number; parent: MenuNode | null } | null {
@@ -181,6 +184,7 @@ function newPage() {
 function reset() {
   if (!confirm("Put the menu back in the pages' own order, with no sub-pages? Hidden pages are shown again. Nothing changes until you save.")) return
   nav.value = { menu: byPageOrder(menuEntries.value), hidden: [], access: {}, files: nav.value.files }
+  if (saved.value.includes('"signedIn":')) nav.value.signedIn = []
 }
 
 // Breadcrumbs: off is left out, as a menu saved before it came has it (so turning it back off isn't a change).
@@ -216,13 +220,24 @@ const parentItems = computed<SelectItem<string>[]>(() => [
   { label: 'Top level', value: '' },
   ...nav.value.menu.filter(n => n.name !== selected.value).map(n => ({ label: titleOf(n.name), value: n.name }))
 ])
-const accessItems = [
+const accessItems = computed(() => [
   { label: 'Everyone who can use the Application', value: 'everyone' },
-  { label: 'Only some groups', value: 'groups', description: "Their members, and Builders. Others don't see it in the menu, and can't open it." }
-]
+  { label: 'Only some groups', value: 'groups', description: "Their members, and Builders. Others don't see it in the menu, and can't open it." },
+  // Not the Files page: it's the app's whole File Storage (AU11).
+  ...(isFiles(selected.value) ? [] : [{
+    label: 'Anyone signed in to Gears', value: 'signedIn',
+    description: 'Also people on no project, to view: a dashboard, a landing page, or a contact form whose form lets viewers submit. Share its address with them.'
+  }])
+])
+const accessOf = (name: string) => openToSignedIn(name) ? 'signedIn' : limited(name) ? 'groups' : 'everyone'
 function setAccess(name: string, value: string) {
   const { [name]: _, ...rest } = nav.value.access
   nav.value.access = value === 'groups' ? { ...rest, [name]: nav.value.access[name] ?? [] } : rest
+  const others = (nav.value.signedIn ?? []).filter(n => n !== name)
+  if (value === 'signedIn') nav.value.signedIn = [...others, name]
+  // None left: left out again, as saved without it (so it isn't a change).
+  else if (others.length || saved.value.includes('"signedIn":')) nav.value.signedIn = others
+  else delete nav.value.signedIn
 }
 // The selected page's groups: every environment's, and any it names that no environment has (yet).
 const groupItems = computed<SelectItem<string>[]>(() => {
@@ -293,6 +308,7 @@ const exportItems = computed(() => selected.value && !isFiles(selected.value) &&
                 <TBadge v-if="hidden(item.name)" color="neutral" icon="eye-off" label="Hidden" />
                 <TBadge v-if="isFiles(item.name)" color="neutral" icon="folders" label="Built in" />
                 <TBadge v-if="limited(item.name)" color="warning" icon="lock" label="Groups" />
+                <TBadge v-else-if="openToSignedIn(item.name)" color="info" icon="world" label="Signed in" />
                 <TDropdown :items="rowMenu(item, depth)" align="end">
                   <TButton size="sm" color="neutral" variant="ghost" square icon="dots" :aria-label="`Actions for ${titleOf(item.name)}`" :disabled="!canEdit" @click.stop />
                 </TDropdown>
@@ -319,7 +335,7 @@ const exportItems = computed(() => selected.value && !isFiles(selected.value) &&
           <TSwitch :model-value="!hidden(selected)" :disabled="!canEdit" label="Show in the menu" class="mb-0"
             description="A hidden page still opens by its address, or from another page." @update:model-value="toggleHidden(selected!)" />
           <TFormField label="Who can open it">
-            <TRadioGroup :model-value="limited(selected) ? 'groups' : 'everyone'" :items="accessItems" :disabled="!canEdit"
+            <TRadioGroup :model-value="accessOf(selected)" :items="accessItems" :disabled="!canEdit"
               @update:model-value="v => setAccess(selected!, v as string)" />
           </TFormField>
           <TFormField v-if="limited(selected)" label="Groups" required

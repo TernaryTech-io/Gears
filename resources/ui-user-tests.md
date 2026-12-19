@@ -466,6 +466,49 @@ Development** card, **Map a name**: Finance → Finance testers. Switch the top 
 
 **Response:**
 
+### 6.9 An app for someone who isn't on the project
+**Steps:** As the project's Owner, open Members › **App access**. Give the Development app to a
+user who is on no project (or to a group they're in). Sign in as them.
+**Expected:**
+- They land on **Apps**, or straight in the app if it's their only one. The side menu has only
+  Apps and Account, and the command palette offers no project.
+- The app opens as a Viewer: pages and files are view only, and the environment switch offers
+  only Development.
+- Its user menu has **Your apps** and **Sign out**, not "Back to the Studio".
+- The project's address in the Studio, and Production's app, both say not found.
+- Removing the grant takes the app off their Apps page.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
+### 6.10 A page open to everyone signed in
+**Steps:** In the Navigation Builder, set a page's **Who can open it** to **Anyone signed in to
+Gears** and save. Send its address to a user with no project and no app.
+**Expected:**
+- The page shows the "Signed in" badge. The option isn't offered for the Files page.
+- The user opens the address and sees only that page in the app's menu, with its data.
+- Other pages, the Files page and Production's app say not found.
+- Setting the page back to Everyone in the project makes the address not found for them.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
+### 6.11 A form viewers can submit
+**Steps:** On a page, add a Form in Create mode with a text input and a file input, and turn on
+**Viewers can submit**. As a Viewer (or someone given the app), fill it in, attach a file and
+submit.
+**Expected:**
+- The record is created with the text and the file.
+- The same form without **Viewers can submit** refuses them with "can be submitted by Editors and
+  up only".
+- They still can't edit or delete records, or upload into the Files page.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
 ---
 
 ## 7. License
