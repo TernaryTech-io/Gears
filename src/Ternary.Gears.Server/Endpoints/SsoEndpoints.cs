@@ -28,7 +28,16 @@ public sealed record IdentityProviderDto(
     string Scopes, string EmailClaim, string NameClaim, string GroupsClaim, bool JustInTime, bool LinkByVerifiedEmail,
     string? AllowedDomains, string? RequiredAmr, string? AcrValues, bool AllowUnmapped, bool SignOutAtProvider, string RedirectUri,
     string PostLogoutRedirectUri, string BackChannelLogoutUri, string FrontChannelLogoutUri, int Links, int Mappings, DateTime Updated,
-    bool Included, SamlProviderDto? Saml, IdentityProviderVendor Vendor, string? AllowedTenants);
+    bool Included, SamlProviderDto? Saml, IdentityProviderVendor Vendor, string? AllowedTenants, ScimProviderDto Scim);
+
+/// <summary>
+/// Provisioning over SCIM (AU9): whether the provider has a token, when it was made and last
+/// used, the address to give the provider, and whether the edition has SCIM.
+/// </summary>
+public sealed record ScimProviderDto(bool On, DateTime? Created, DateTime? LastUsed, string Url, bool Allowed);
+
+/// <summary>A new SCIM token, shown this once, and where the provider sends to.</summary>
+public sealed record ScimTokenDto(string Token, string Url, IdentityProviderDto Provider);
 
 /// <summary>A SAML provider's own settings, and what to register at it (AU6).</summary>
 public sealed record SamlProviderDto(
@@ -222,6 +231,20 @@ internal static class SsoEndpoints
             providers.Delete(ParseId(id));
             return Results.NoContent();
         });
+        // SCIM (AU9): a new token for the provider, replacing any; or none, to stop it provisioning.
+        admin.MapPost("/{id}/scim-token", (string id, IdentityProviderService providers, ScimService scim, HttpContext context) =>
+        {
+            context.RequireAdmin();
+            var token = scim.CreateToken(providers.Get(ParseId(id)));
+            var provider = providers.Get(ParseId(id));
+            return Results.Ok(new ScimTokenDto(token, PublicBase(context) + ScimEndpoints.BasePath, Dto(provider, providers, context)));
+        });
+        admin.MapDelete("/{id}/scim-token", (string id, IdentityProviderService providers, ScimService scim, HttpContext context) =>
+        {
+            context.RequireAdmin();
+            scim.RemoveToken(providers.Get(ParseId(id)));
+            return Results.Ok(Dto(providers.Get(ParseId(id)), providers, context));
+        });
         admin.MapGet("/{id}/mappings", (string id, IdentityProviderService providers, HttpContext context) =>
         {
             context.RequireAdmin();
@@ -314,7 +337,9 @@ internal static class SsoEndpoints
                     Details(IdentityProviderService.SamlCertificatesOf(p)), p.SubjectAttribute, p.TrustEmails, publicBase + SamlSignIn.MetadataPath(p.Slug),
                     publicBase + SamlSignIn.SloPath(p.Slug), publicBase + SamlSignIn.MetadataPath(p.Slug))
                 : null,
-            p.Vendor, p.AllowedTenants);
+            p.Vendor, p.AllowedTenants,
+            new ScimProviderDto(p.ScimTokenHash is not null, p.ScimTokenCreated is { } made ? Utc(made) : null, p.ScimLastUsed is { } used ? Utc(used) : null,
+                publicBase + ScimEndpoints.BasePath, context.RequestServices.GetRequiredService<ScimService>().Allowed()));
     }
 
     /// <summary>A SAML provider's input with Gears' entity id filled in, when it's left empty: Gears' metadata address.</summary>

@@ -36,9 +36,10 @@ const outcomeLabel: Record<SignInOutcome, string> = {
   SessionsEnded: 'Sessions ended', SsoFailed: 'Failed a check', NotLinked: 'Not linked', EmailTaken: 'Email taken', NoEmail: 'No email',
   EmailNotVerified: 'Email not verified', DomainNotAllowed: 'Domain not allowed', NoRoom: 'No room in license', MfaRequired: 'Second factor missing',
   PasswordNotAllowed: 'Password not allowed', AlreadyLinked: 'Already linked', Linked: 'Linked', Unlinked: 'Unlinked',
-  NoMapping: 'No mapped group', SignedOutByProvider: 'Signed out by provider', CliSignedIn: 'CLI signed in'
+  NoMapping: 'No mapped group', SignedOutByProvider: 'Signed out by provider', CliSignedIn: 'CLI signed in',
+  Provisioned: 'Provisioned', Deprovisioned: 'Deprovisioned'
 }
-const quiet: SignInOutcome[] = ['SignedOut', 'PasswordReset', 'SessionsEnded', 'Linked', 'Unlinked', 'SignedOutByProvider', 'CliSignedIn']
+const quiet: SignInOutcome[] = ['SignedOut', 'PasswordReset', 'SessionsEnded', 'Linked', 'Unlinked', 'SignedOutByProvider', 'CliSignedIn', 'Provisioned', 'Deprovisioned']
 const outcomeColor = (outcome: SignInOutcome) =>
   outcome === 'Success' ? 'success' : quiet.includes(outcome) ? 'neutral' : outcome === 'LockedOut' || outcome === 'SsoFailed' ? 'error' : 'warning'
 const signInColumns: TableColumn<SignInEvent>[] = [
@@ -160,7 +161,8 @@ function actions(user: User): DropdownItem[][] {
                   :title="row.adminSource ? `${row.adminSource}'s group mapping keeps this in step at each sign-in. Changing it here makes it yours.` : undefined" />
                 <TBadge v-if="row.breakGlass" color="warning" label="Break-glass"
                   title="Always signs in with a password, whatever else is set up. Gears keeps one enabled." />
-                <TBadge v-if="row.disabled" color="error" label="Disabled" />
+                <TBadge v-if="row.disabled" color="error" :label="row.disabledBy ? `Turned off by ${row.disabledBy}` : 'Disabled'"
+                  :title="row.disabledBy ? `${row.disabledBy} turned them off over SCIM, and can turn them on. Enabling them here makes it yours.` : undefined" />
               </div>
               <div class="small text-secondary">{{ row.email }}</div>
             </div>

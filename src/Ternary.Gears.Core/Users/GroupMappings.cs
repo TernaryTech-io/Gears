@@ -121,7 +121,50 @@ public sealed class GroupMappingService(IDataSourceProvider<IGearsRecord, Key> d
             user.AdminSource = null;
             db.Update(user);
         }
+        // SCIM (AU9): its groups go; users it turned off stay off, as if turned off by hand.
+        var groups = db.Find<ScimGroup>(q => q.Where(g => g.Provider == source).ToList()).ToList();
+        var ids = groups.Select(g => g.Id).ToHashSet();
+        var members = db.Find<ScimGroupMember>(q => q.ToList()).Where(m => ids.Contains(m.ScimGroupId)).ToList();
+        if (members.Count > 0)
+            db.Delete<ScimGroupMember>(members);
+        if (groups.Count > 0)
+            db.Delete<ScimGroup>(groups);
+        foreach (var user in db.Find<GearsUser>(q => q.Where(u => u.DisabledBy == source).ToList()).ToList())
+        {
+            user.DisabledBy = null;
+            db.Update(user);
+        }
     }
+
+    /// <summary>
+    /// Whether the provider's SCIM groups decide what its mappings give (AU9): once it provisions
+    /// over SCIM and has sent a group. Until then its groups claim does, at sign-in.
+    /// </summary>
+    public bool ScimDecides(IdentityProvider provider)
+    {
+        if (provider.ScimTokenHash is null)
+            return false;
+        var pid = provider.Id.ToString();
+        return db.Find<ScimGroup>(q => q.FirstOrDefault(g => g.Provider == pid)) is not null;
+    }
+
+    /// <summary>The names and ids of the provider's SCIM groups the user is in, which its mappings match.</summary>
+    public IReadOnlyList<string> ScimGroupsOf(IdentityProvider provider, Key userId)
+    {
+        var pid = provider.Id.ToString();
+        var groups = db.Find<ScimGroup>(q => q.Where(g => g.Provider == pid).ToList()).ToDictionary(g => g.Id);
+        return [.. db.Find<ScimGroupMember>(q => q.Where(m => m.UserId == userId).ToList())
+            .Where(m => groups.ContainsKey(m.ScimGroupId))
+            .SelectMany(m => new[] { groups[m.ScimGroupId].DisplayName, groups[m.ScimGroupId].ExternalId })
+            .OfType<string>().Distinct()];
+    }
+
+    /// <summary>
+    /// The groups the provider's mappings go by at sign-in: the token's groups claim, or its SCIM
+    /// groups once those decide (AU9).
+    /// </summary>
+    public IReadOnlyCollection<string> GroupsAtSignIn(IdentityProvider provider, Key userId, IReadOnlyCollection<string> claimed)
+        => ScimDecides(provider) ? ScimGroupsOf(provider, userId) : claimed;
 
     /// <summary>Brings what the provider gave <paramref name="user"/> in line with their <paramref name="groups"/>.</summary>
     public GroupSyncResult Apply(IdentityProvider provider, GearsUser user, IReadOnlyCollection<string> groups)

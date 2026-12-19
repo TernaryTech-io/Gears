@@ -234,14 +234,15 @@ From the [Authentication plan](Authentication-Plan.md) (2026-12-18), the
 **Changed 2026-12-18:** Gears signs people in itself, and the Ternary platform only licenses.
 "Sign in with Ternary" goes, and so does the earlier "link a Ternary account by email".
 
-- **To check by hand: authentication** ([Authentication plan](Authentication-Plan.md); AU1–AU8
+- **To check by hand: authentication** ([Authentication plan](Authentication-Plan.md); AU1–AU9
   and AU12 were built on 2026-12-18 and 2026-12-19):
   - AU3–AU5 with Pocket ID;
   - AU6 with FusionAuth;
   - AU7 with Google, GitHub and Entra;
   - AU8's `gears login` as a Pocket ID user;
-  - AU12's groups in the Studio, with a Pocket ID group mapped to one.
-- **Idea: SCIM provisioning and TOTP for password accounts** (AU9, AU10).
+  - AU12's groups in the Studio, with a Pocket ID group mapped to one;
+  - AU9's SCIM provisioning from Pocket ID and from Entra.
+- **Idea: TOTP for password accounts** (AU10).
 - **Planned: app sign-in for people who aren't project members** (issue #6, AU11). Today only
   Studio users with a project role can open an app. It waits for SSO.
 - **Waiting: the Ternary platform.** It's a separate product: site, portal, the licensing API,

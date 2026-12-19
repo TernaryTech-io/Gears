@@ -12,6 +12,7 @@ import { api, errorText, type Discovery, type IdentityProvider, type IdentityPro
 import { session } from '../session'
 import StudioPage from '../components/StudioPage.vue'
 import GroupMappingsPanel from '../components/GroupMappingsPanel.vue'
+import ScimPanel from '../components/ScimPanel.vue'
 
 interface Form {
   name: string; slug: string; enabled: boolean; issuer: string; clientId: string; clientSecret: string; scopes: string
@@ -512,7 +513,8 @@ async function copy(text: string) {
 
         <GroupMappingsPanel v-if="saved" :key="saved.id" :provider-id="saved.id" :groups-claim="form.groupsClaim || 'groups'"
           class="border-top pt-3" @changed="load" />
-        <p v-else class="text-secondary small mb-0">Save the provider to map its groups to roles, User Groups and admin.</p>
+        <ScimPanel v-if="saved" :key="`scim-${saved.id}`" :provider="saved" class="border-top pt-3" @changed="load" />
+        <p v-if="!saved" class="text-secondary small mb-0">Save the provider to map its groups to Gears groups and admin, and to provision over SCIM.</p>
       </div>
       <div class="d-flex justify-content-end gap-2 mt-3">
         <TButton color="neutral" variant="ghost" label="Cancel" @click="editing = null" />

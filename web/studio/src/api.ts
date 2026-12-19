@@ -22,11 +22,13 @@ export interface User {
   lastSignIn: string | null
   /** The identity provider whose group mapping made them admin, or null when given by hand. */
   adminSource?: string | null
+  /** The identity provider that turned them off over SCIM (and can turn them on), or null when off by hand. */
+  disabledBy?: string | null
 }
 
 export type SignInOutcome = 'Success' | 'WrongPassword' | 'UnknownEmail' | 'Disabled' | 'NoPassword' | 'LockedOut' | 'SignedOut' | 'PasswordReset' | 'SessionsEnded'
   | 'SsoFailed' | 'NotLinked' | 'EmailTaken' | 'NoEmail' | 'EmailNotVerified' | 'DomainNotAllowed' | 'NoRoom' | 'MfaRequired' | 'PasswordNotAllowed'
-  | 'AlreadyLinked' | 'Linked' | 'Unlinked' | 'NoMapping' | 'SignedOutByProvider' | 'CliSignedIn'
+  | 'AlreadyLinked' | 'Linked' | 'Unlinked' | 'NoMapping' | 'SignedOutByProvider' | 'CliSignedIn' | 'Provisioned' | 'Deprovisioned'
 /** A signed-in browser session; `current` is this one; `provider` names the identity provider of an SSO sign-in. */
 export interface Session {
   id: string; created: string; lastSeen: string; absoluteExpiry: string; method: string; ip: string | null; userAgent: string | null; current: boolean
@@ -61,6 +63,11 @@ export interface SamlMetadata {
   ok: boolean; entityId: string | null; ssoUrl: string | null; sloUrl: string | null; certificates: string; certificateDetails: SamlCertificate[]
   wantsSignedRequests: boolean; problems: string[]
 }
+/**
+ * Provisioning over SCIM (AU9): whether the provider has a token, when it was made and last used,
+ * the address to give the provider, and whether the edition has SCIM.
+ */
+export interface ScimProvider { on: boolean; created: string | null; lastUsed: string | null; url: string; allowed: boolean }
 export interface IdentityProvider {
   id: string; name: string; slug: string; kind: IdentityProviderKind; enabled: boolean; issuer: string; clientId: string; hasSecret: boolean
   scopes: string; emailClaim: string; nameClaim: string; groupsClaim: string; justInTime: boolean; linkByVerifiedEmail: boolean
@@ -73,6 +80,7 @@ export interface IdentityProvider {
   vendor: IdentityProviderVendor
   /** Entra, multi-tenant: the tenant ids that may sign in. */
   allowedTenants: string | null
+  scim: ScimProvider
 }
 /** What a provider's group gives: instance admin, or a place in a Gears group. (ProjectRole and UserGroup are from before AU12.) */
 export type GroupMappingTarget = 'Admin' | 'Group' | 'ProjectRole' | 'UserGroup'
@@ -1767,6 +1775,10 @@ export const api = {
   addServerGroupMember: (groupId: string, userId: string) => request<GroupView>('PUT', `/groups/${groupId}/members/${userId}`),
   /** Takes a user out of a server group. Admins. */
   removeServerGroupMember: (groupId: string, userId: string) => request<GroupView>('DELETE', `/groups/${groupId}/members/${userId}`),
+  /** A new SCIM token for the provider, shown this once; it replaces any it had. Admins. */
+  createScimToken: (providerId: string) => request<{ token: string; url: string; provider: IdentityProvider }>('POST', `/identity-providers/${providerId}/scim-token`),
+  /** Stops the provider provisioning over SCIM. Admins. */
+  removeScimToken: (providerId: string) => request<IdentityProvider>('DELETE', `/identity-providers/${providerId}/scim-token`),
   groupMappings: (providerId: string) => request<GroupMapping[]>('GET', `/identity-providers/${providerId}/mappings`),
   addGroupMapping: (providerId: string, input: GroupMappingInput) => request<GroupMapping[]>('POST', `/identity-providers/${providerId}/mappings`, input),
   deleteGroupMapping: (providerId: string, id: string) => request<GroupMapping[]>('DELETE', `/identity-providers/${providerId}/mappings/${id}`),

@@ -60,6 +60,11 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     - At each sign-in, what the provider gave follows the person's groups.
     - What was given by hand is never touched. Adding someone to a group by hand makes the
       provider's membership yours.
+  - **Provisioning over SCIM 2.0** (Department and Enterprise), at `{PublicUrl}/scim/v2` with
+    a token made on the provider's card. Pocket ID and Entra ID can send it.
+    - The provider creates people before their first sign-in, linked by its id for them, and
+      keeps them current. Removing someone disables and unlinks them and revokes their tokens.
+    - It sees only the people linked to it. Its groups count through its group mappings.
   - **Groups** are the server's (Administration › Users › Groups).
     - Projects give groups roles on their Members page. A user's role is the highest of their
       own and their groups'.

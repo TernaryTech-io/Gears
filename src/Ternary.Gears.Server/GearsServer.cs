@@ -241,6 +241,9 @@ public static class GearsServer
         api.MapLicenseEndpoints();
         api.MapFallback(() => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "No such API endpoint."));
 
+        // Provisioning by identity providers (AU9), with their own tokens.
+        app.MapScimEndpoints();
+
         // The projects' apps, through the role-checking proxy.
         app.MapAppProxy();
 

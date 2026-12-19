@@ -10,6 +10,14 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 ## December 2026
 
 ### 2026-12-19
+- **Provisioning over SCIM (Authentication plan, AU9).** Department and Enterprise.
+  - Identity providers such as Pocket ID and Entra ID send users and groups to
+    `/scim/v2`, each with its own token from Settings › Sign-in.
+  - People are created before their first sign-in, linked by the provider's id for them.
+  - Turning someone off at the provider disables them in Gears. Removing them also unlinks
+    them and revokes their access tokens.
+  - A provider sees only the people linked to it. Its groups count through its group
+    mappings, and decide them once it sends any.
 - **Groups on the server (Authentication plan, AU12).**
   - Admins make groups and say who's in them, on Administration › Users › Groups. Identity
     providers' group mappings put people in them.

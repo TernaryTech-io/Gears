@@ -114,5 +114,15 @@ public sealed class AccessTokenService(IDataSourceProvider<IGearsRecord, Key> db
         db.Delete(record);
     }
 
+    /// <summary>Revokes all of a user's tokens (a provider removed them over SCIM, AU9).</summary>
+    /// <returns>How many there were.</returns>
+    public int RevokeAll(Key userId)
+    {
+        var all = List(userId);
+        if (all.Count > 0)
+            db.Delete<AccessToken>([.. all]);
+        return all.Count;
+    }
+
     private static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 }

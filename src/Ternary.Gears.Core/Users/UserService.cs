@@ -43,7 +43,21 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
     public GearsUser? FindByExternalLogin(string provider, string subject, string? issuer = null)
     {
         var login = FindLogin(provider, subject);
-        return login is null || (issuer is not null && login.Issuer != issuer) ? null : All().FirstOrDefault(u => u.Id == login.UserId);
+        // A link with no issuer yet (made by SCIM, AU9) takes the provider's at the first sign-in.
+        return login is null || (issuer is not null && login.Issuer.Length > 0 && login.Issuer != issuer) ? null : All().FirstOrDefault(u => u.Id == login.UserId);
+    }
+
+    /// <summary>
+    /// Fills in the issuer of a link made without one (by SCIM, AU9) from the first sign-in, so a
+    /// subject is matched only within its issuer from then on.
+    /// </summary>
+    public void AdoptIssuer(string provider, string subject, string issuer)
+    {
+        if (FindLogin(provider, subject) is { Issuer.Length: 0 } login && issuer.Length > 0)
+        {
+            login.Issuer = issuer;
+            db.Update(login);
+        }
     }
 
     private UserLogin? FindLogin(string provider, string subject)
@@ -351,7 +365,11 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
             user.AdminSource = null;
         }
         if (disabled is { } off)
+        {
             user.Disabled = off;
+            // By hand: only an admin turns them on again, not a provider (AU9).
+            user.DisabledBy = null;
+        }
         if (breakGlass is { } glass)
             user.BreakGlass = glass;
         if (user.BreakGlass)
@@ -376,6 +394,25 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
         if (disabled == true)
             sessions.EndAll(user.Id);
         return saved;
+    }
+
+    /// <summary>
+    /// Turns a user off for an identity provider over SCIM (AU9): signed out everywhere, as when
+    /// an admin does it, but the provider can turn them on again.
+    /// </summary>
+    public GearsUser DisableFromProvider(Key userId, string provider)
+    {
+        var user = Update(userId, null, null, disabled: true);
+        user.DisabledBy = provider;
+        return db.Update(user);
+    }
+
+    /// <summary>Turns on a user <paramref name="provider"/> turned off (AU9); one an admin turned off stays off.</summary>
+    /// <exception cref="GearsException">No room in the license for their seat.</exception>
+    public GearsUser EnableFromProvider(Key userId, string provider)
+    {
+        var user = Get(userId);
+        return user.Disabled && user.DisabledBy == provider ? Update(userId, null, null, disabled: false) : user;
     }
 
     /// <summary>Changes a user's own display name.</summary>

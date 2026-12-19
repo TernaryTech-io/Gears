@@ -232,7 +232,8 @@ public sealed class AccessTokenHandler(
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         var header = Request.Headers.Authorization.ToString();
-        if (!header.StartsWith("Bearer ", StringComparison.Ordinal))
+        // SCIM's bearer tokens are identity providers', which its endpoints check themselves (AU9).
+        if (!header.StartsWith("Bearer ", StringComparison.Ordinal) || Request.Path.StartsWithSegments(Endpoints.ScimEndpoints.BasePath))
             return Task.FromResult(AuthenticateResult.NoResult());
         var record = tokens.Validate(header["Bearer ".Length..].Trim());
         if (record is null)

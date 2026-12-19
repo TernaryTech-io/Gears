@@ -47,7 +47,7 @@ public sealed class ExternalSignIn(UserService users, GroupMappingService mappin
         var result = Match(provider, identity);
         if (!result.Succeeded || result.User is null)
             return result;
-        var sync = mappings.Apply(provider, result.User, identity.Groups ?? []);
+        var sync = mappings.Apply(provider, result.User, mappings.GroupsAtSignIn(provider, result.User.Id, identity.Groups ?? []));
         if (!sync.Matched && !provider.AllowUnmapped && sync.User.CreatedBy == provider.Id.ToString()
             && (mappings.AnyFor(provider.Id) || OnlyMappedMayJoin(provider)))
             return new(sync.User, SignInOutcome.NoMapping, Join(GroupsDetail(identity), sync.Describe()));
@@ -89,6 +89,7 @@ public sealed class ExternalSignIn(UserService users, GroupMappingService mappin
         var linked = users.FindByExternalLogin(providerId, identity.Subject, identity.Issuer);
         if (linked is not null)
         {
+            users.AdoptIssuer(providerId, identity.Subject, identity.Issuer);
             if (linked.Disabled)
                 return new(linked, SignInOutcome.Disabled);
             try

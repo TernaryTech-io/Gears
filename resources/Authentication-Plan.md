@@ -297,15 +297,20 @@ renamed login still finds the same user.
 
 **Exit:** a Pocket ID user runs `gears login`, signs in in the browser, and the CLI works.
 
-### AU9: SCIM provisioning (later)
+### AU9: SCIM provisioning
 
 - A SCIM 2.0 server at `/scim/v2` (`Users` and `Groups`), with a bearer token per provider.
   It's the only reliable way to remove a user who was deleted at the identity provider.
   - Creating and updating users works like JIT.
   - Deactivating a user disables them and ends their sessions and tokens.
   - Groups go through AU4's mappings.
-- Which providers can send SCIM is checked first: Entra can; for Pocket ID and FusionAuth it's
-  to be checked.
+- Which providers can send SCIM (checked 2026-12-19):
+  - Entra can, with PATCH and filters.
+  - Pocket ID can (its client's SCIM tab). It uses GET, POST, PUT and DELETE, never PATCH or
+    filters. It matches users by its own user id (`externalId`), and deletes app accounts it
+    doesn't know. It syncs hourly and after changes.
+  - FusionAuth only receives SCIM, so it can't provision Gears.
+- Decided the same day (decision 11).
 
 ### AU10: A second factor for passwords (later)
 
@@ -383,7 +388,7 @@ section, and projects only map them. Decided the same day (decision 10).
 - AU6 (SAML) after AU4, so it reuses the mappings.
 - AU12 (asked for and built 2026-12-19), before AU9 (SCIM fills server groups) and AU11 (apps for
   non-members reuse the groups).
-- AU9 to AU11 are later.
+- AU9 built 2026-12-19; AU10 and AU11 are later.
 
 ## Decisions to make
 
@@ -391,7 +396,7 @@ section, and projects only map them. Decided the same day (decision 10).
    - OIDC (with Google, GitHub and Entra) in **every edition**, Community included;
    - SAML in **Department and Enterprise**;
    - password sign-in and break-glass accounts in every edition.
-   - SCIM's edition is still open (*recommended:* Department and Enterprise, with SAML).
+   - SCIM in **Department and Enterprise**, with SAML (decided 2026-12-19, decision 11).
 2. ~~Is "basic sign-in doesn't work" the passwordless admin?~~ No. It was the temporary-password
    loop, fixed 2026-12-18 (see "What there is today").
 3. **Remove "Sign in with Ternary" completely?** *Decided by the user, 2026-12-18: yes.* Done the
@@ -417,6 +422,14 @@ section, and projects only map them. Decided the same day (decision 10).
       group for it";
     - server groups can be given project roles, replacing the provider → project role mappings;
     - today's per-environment groups and mappings are converted automatically.
+11. **SCIM (AU9).** *Decided by the user, 2026-12-19, all as recommended:*
+    - Department and Enterprise only, like SAML;
+    - SCIM groups count only through the provider's group mappings, matched by name or id, as
+      at sign-in;
+    - a user the provider deletes is disabled and unlinked: signed out, tokens revoked, the
+      provider's memberships removed; their history and what they own stay;
+    - SCIM creates users before their first sign-in, linked to the provider by its id, whether
+      or not just-in-time is on.
 
 ## Testing
 
@@ -439,7 +452,7 @@ section, and projects only map them. Decided the same day (decision 10).
 | AU6 | SAML 2.0 | built, 2026-12-18 (see the log). The exit check with FusionAuth by hand is still to do |
 | AU7 | More providers | built, 2026-12-18 (see the log). The checks with Google, GitHub and Entra by hand are still to do |
 | AU8 | The CLI with SSO | built, 2026-12-19 (see the log). The exit check with a Pocket ID user by hand is still to do |
-| AU9 | SCIM provisioning | later |
+| AU9 | SCIM provisioning | built, 2026-12-19 (see the log). Trying it with Pocket ID and Entra by hand is still to do |
 | AU10 | A second factor for passwords | later |
 | AU11 | App sign-in for non-members | later |
 | AU12 | Groups on the server | built, 2026-12-19 (see the log). Trying it in the Studio by hand is still to do |
@@ -1025,4 +1038,78 @@ section, and projects only map them. Decided the same day (decision 10).
   carry only group names, which the same-name default now resolves.
 - **Also fixed:** `gears login` picked a free port and then bound it, so something else could
   take it in between. Under the full test suite it did. It now tries another port.
+
+### AU9: SCIM provisioning (built 2026-12-19)
+
+- **Where:** `/scim/v2` (`ScimEndpoints`, `ScimService`).
+  - Users and Groups: GET (one, or a list with filters and pages), POST, PUT, PATCH and DELETE.
+  - Also `ServiceProviderConfig`, `ResourceTypes` and a brief `Schemas`.
+  - Answers are `application/scim+json`. Errors use SCIM's schema, with `scimType`
+    (`uniqueness`, `invalidFilter`, `invalidValue`, `invalidSyntax`).
+- **The token:** one per provider, made on the provider's card in Settings › Sign-in and shown
+  once. It starts with `gears_scim_`, and only its SHA-256 is kept.
+  - A new token replaces the old one. Stopping provisioning removes it.
+  - Only in Department and Enterprise: making one is refused elsewhere, and requests get 403.
+  - The access-token handler leaves `/scim` alone, so a user's token never works there.
+- **A provider sees only the users linked to it.** It can't list, change or remove anyone made
+  by hand, or a break-glass admin. Pocket ID's first sync deletes the accounts it doesn't know,
+  so this matters.
+- **Users** (decision 11):
+  - Created before their first sign-in and linked by `externalId`, which must be the subject
+    the provider signs them in with. Without it the request is refused.
+  - The link has no issuer until the first sign-in fills it in. A multi-tenant Entra
+    provider's issuer is the tenant's.
+  - A user with the same email is linked only if the provider links by verified email (in its
+    allowed domains), or if it's one the provider removed before. Otherwise 409.
+  - `userName` is kept on the link (`UserLogin.ScimUserName`), unique per provider, case
+    aside, for Entra's `userName eq` lookups.
+  - The email comes from `emails` (primary, else work, else first), or from a `userName` that is
+    one. The name comes from `displayName`, then `name.formatted`, then given and family names.
+  - `active: false` disables them and ends their sessions; `GearsUser.DisabledBy` remembers the
+    provider. Only the provider that turned someone off turns them on again. Someone an admin
+    disabled stays off, and an admin turning a user on or off makes it theirs.
+  - DELETE disables them and revokes their access tokens. It also takes away what the
+    provider's mappings gave (admin and group places, Owners kept as at sign-in), their SCIM
+    groups, and the link. They stay a user, with their history.
+  - A PUT that changes nothing writes nothing to the sign-in log, since Pocket ID sends one
+    every hour. Changes are logged as Provisioned or Deprovisioned.
+  - PATCH takes ops in any case (Entra sends `Replace`) and `active` as `"False"` text. It takes
+    paths, or objects of attributes with dotted or filtered keys. It passes over attributes
+    Gears doesn't keep (the enterprise extension, titles…).
+- **Groups** are kept as the provider's (`ScimGroup`, `ScimGroupMember`). They give nothing
+  by themselves.
+  - The provider's group mappings match a group's `displayName` or `externalId`, as they match
+    a groups claim. Entra's group claims are object ids, which its SCIM sends as
+    `externalId`.
+  - Once a provider with a token has sent a group, its SCIM groups decide its mappings, at
+    sign-in too, and the groups claim is no longer used. Before that the claim decides, so a
+    provider that sends only users keeps working.
+  - Members the provider hasn't sent as users are passed over.
+  - Every change to a group, its name or its members brings its members' mapped groups in line
+    at once.
+- **Lists:** filters `attribute eq "value"` joined by `and`.
+  - Users by `userName` (case aside), `externalId`, `id`, `emails.value` and `displayName`.
+  - Groups by `displayName`, `externalId` and `id`.
+  - Without `count` a list returns everything, since Pocket ID doesn't page. With one, at most
+    1000.
+  - `excludedAttributes=members` leaves groups' members out.
+- **A removed provider** leaves the users it turned off still off, as if turned off by hand.
+  Its SCIM groups go.
+- **Studio:**
+  - The provider's card has a Provisioning (SCIM) section: the address to copy, the token shown
+    once, made and last-used times, a new token, stopping, and how to set up Pocket ID and
+    Entra.
+  - Users shows "Turned off by {provider}".
+  - The sign-in log shows Provisioned and Deprovisioned.
+- **Tests (`ScimTests`):**
+  - tokens: editions, admins, replaced and removed, other tokens refused;
+  - Pocket ID's way: made before sign-in and found by it with just-in-time off, a provider sees
+    only its own, turned off and on, an admin's off kept, removal, sent again, the provider
+    removed;
+  - Entra's way: filters, PATCH as Entra sends it, linking by email, conflicts;
+  - groups through mappings, PATCH members, renamed, deleted, deciding over the groups claim,
+    and a removed user's places.
+- **Not done:** ETags, bulk operations and sorting (the service provider config says so);
+  `attributes=`, which returns everything; and Entra's enterprise extension, which is accepted
+  and passed over.
 

@@ -84,6 +84,12 @@ public class UserLogin : RecordBase, IGearsRecord
     /// issuer, so a provider whose issuer is changed doesn't match its old links.
     /// </summary>
     public string Issuer { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The user's <c>userName</c> at the provider, when the provider provisions over SCIM (AU9):
+    /// what it looks users up by. <see langword="null"/> for a link made only at sign-in.
+    /// </summary>
+    public string? ScimUserName { get; set; }
 }
 
 /// <summary>A person who can sign in to this instance.</summary>
@@ -135,6 +141,12 @@ public class GearsUser : RecordBase, IGearsRecord
     /// <see langword="null"/> for a user made by hand or at setup.
     /// </summary>
     public string? CreatedBy { get; set; }
+
+    /// <summary>
+    /// The <see cref="IdentityProvider"/> that turned the user off over SCIM (AU9), which can turn
+    /// them on again; <see langword="null"/> when disabled by hand, which only an admin undoes.
+    /// </summary>
+    public string? DisabledBy { get; set; }
 }
 
 /// <summary>
@@ -326,6 +338,50 @@ public class IdentityProvider : RecordBase, IGearsRecord
 
     /// <summary>When the settings last changed, in UTC.</summary>
     public DateTime Updated { get; set; }
+
+    /// <summary>
+    /// The SHA-256 of the bearer token the provider provisions with over SCIM (AU9), or
+    /// <see langword="null"/> when it doesn't. The token itself is shown once, when made.
+    /// </summary>
+    [DbIndex]
+    public string? ScimTokenHash { get; set; }
+
+    /// <summary>When the SCIM token was made, in UTC.</summary>
+    public DateTime? ScimTokenCreated { get; set; }
+
+    /// <summary>When the provider last sent a SCIM request, in UTC (updated at most every few minutes).</summary>
+    public DateTime? ScimLastUsed { get; set; }
+}
+
+/// <summary>
+/// A group an identity provider sent over SCIM (AU9). It gives nothing by itself: the provider's
+/// group mappings match its name or id, as they match a groups claim at sign-in.
+/// </summary>
+[DbTable("gears_scim_groups")]
+public class ScimGroup : RecordBase, IGearsRecord
+{
+    /// <summary>The <see cref="IdentityProvider"/>'s id.</summary>
+    [DbIndex]
+    public string Provider { get; set; } = string.Empty;
+
+    /// <summary>The group's name at the provider (<c>displayName</c>).</summary>
+    public string DisplayName { get; set; } = string.Empty;
+
+    /// <summary>The provider's own id for the group (<c>externalId</c>), if it sent one.</summary>
+    public string? ExternalId { get; set; }
+}
+
+/// <summary>A user in a <see cref="ScimGroup"/>.</summary>
+[DbTable("gears_scim_group_members")]
+public class ScimGroupMember : RecordBase, IGearsRecord
+{
+    /// <summary>The <see cref="ScimGroup"/>.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key ScimGroupId { get; set; } = Key.NewKey();
+
+    /// <summary>The user.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key UserId { get; set; } = Key.NewKey();
 }
 
 /// <summary>What happened in a <see cref="SignInEvent"/>.</summary>
@@ -378,7 +434,11 @@ public enum SignInOutcome
     /// <summary>The identity provider ended the session: its back- or front-channel logout (AU5).</summary>
     SignedOutByProvider,
     /// <summary><c>gears login</c> got an access token, approved in the browser or with a device code (AU8).</summary>
-    CliSignedIn
+    CliSignedIn,
+    /// <summary>An identity provider created, changed or turned on a user over SCIM (AU9).</summary>
+    Provisioned,
+    /// <summary>An identity provider turned a user off, or removed them, over SCIM (AU9).</summary>
+    Deprovisioned
 }
 
 /// <summary>A sign-in, a failed one, or a sign-out, kept for <c>SignInLog.Retention</c>.</summary>

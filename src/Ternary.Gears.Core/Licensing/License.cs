@@ -44,10 +44,15 @@ public sealed record EditionLimits(int MaxProjects, int MaxSeats, int MaxViewers
 /// </summary>
 /// <param name="Oidc">Sign-in with OpenID Connect identity providers: every edition.</param>
 /// <param name="Saml">Sign-in with SAML 2.0 identity providers (AU6): Department and Enterprise.</param>
-public sealed record EditionFeatures(bool Oidc, bool Saml)
+/// <param name="Scim">Provisioning by identity providers over SCIM 2.0 (AU9, decision 11): Department and Enterprise.</param>
+public sealed record EditionFeatures(bool Oidc, bool Saml, bool Scim)
 {
     /// <summary>The features of <paramref name="edition"/>.</summary>
-    public static EditionFeatures For(Edition edition) => new(Oidc: true, Saml: edition is Edition.Department or Edition.Enterprise);
+    public static EditionFeatures For(Edition edition)
+    {
+        var paid = edition is Edition.Department or Edition.Enterprise;
+        return new(Oidc: true, Saml: paid, Scim: paid);
+    }
 }
 
 /// <summary>The claims of a verified license token (see the Gears contract in Ternary-Platform-Plan.md).</summary>

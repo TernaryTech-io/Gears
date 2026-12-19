@@ -9,13 +9,13 @@ namespace Ternary.Gears.Server.Endpoints;
 
 /// <summary>A user; <paramref name="AdminSource"/> names the identity provider whose group mapping made them admin.</summary>
 public sealed record UserDto(string Id, string Email, string Name, bool IsAdmin, bool Disabled, bool MustChangePassword, bool HasPassword, string[] ExternalLogins, SeatKind Seat,
-    bool BreakGlass, DateTime? LastSignIn, string? AdminSource = null)
+    bool BreakGlass, DateTime? LastSignIn, string? AdminSource = null, string? DisabledBy = null)
 {
     public static UserDto From(GearsUser user, Users.UserService users)
         => new(user.Id.ToString(), user.Email, user.Name, user.IsAdmin, user.Disabled, user.MustChangePassword,
             user.PasswordHash is not null, [.. users.LoginsOf(user.Id)], users.SeatOf(user),
             user.BreakGlass, user.LastSignIn is { } at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : null,
-            user.IsAdmin ? users.ProviderName(user.AdminSource) : null);
+            user.IsAdmin ? users.ProviderName(user.AdminSource) : null, user.Disabled ? users.ProviderName(user.DisabledBy) : null);
 }
 
 public sealed record ProjectDto(string Id, string Name, string Slug, string? Description, string RootNamespace, DataSourceProvider Provider, ProjectRole Role, DateTime Created)

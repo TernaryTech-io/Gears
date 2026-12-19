@@ -175,6 +175,25 @@ After Allow, the terminal says "Signed in" within a few seconds. A made-up code 
 
 ---
 
+### 2.11 Provisioning from Pocket ID (SCIM)
+**Steps:** On Department or Enterprise, open Settings › Sign-in, edit the Pocket ID provider, and
+under **Provisioning (SCIM)** choose **Make a token**. In Pocket ID, on the client's SCIM tab,
+enter the address and the token, then **Sync now**.
+**Expected:**
+- Pocket ID's users who may use the client appear in Administration › Users before they sign in,
+  and their first sign-in finds them (just-in-time can be off).
+- The card shows when the token was last used.
+- Users made by hand and the break-glass admin are untouched.
+- Disabling a user in Pocket ID shows them as "Turned off by Pocket ID" after the next sync;
+  enabling them turns them on again.
+- Deleting a user in Pocket ID disables them in Gears, removes their link and revokes their
+  access tokens; the sign-in log shows Deprovisioned.
+- A Pocket ID group mapped to a Gears group puts its members in it.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
 ## 3. Studio shell
 
 ### 3.1 Light and dark themes
