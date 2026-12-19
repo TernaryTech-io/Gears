@@ -277,7 +277,8 @@ internal static partial class WorkerEndpoints
         environmentApi.MapPost("/page-actions/run", async (string id, string kind, PageActionRequest request, ProjectService projects, AutomationTriggers triggers,
             HttpContext context, CancellationToken token) =>
         {
-            var access = Access(projects, context, id, ProjectRole.Viewer);
+            // A page's action, for anyone the app is given to (AU11), within the role it asks for.
+            var access = projects.App(context, id, HostingEndpoints.Kind(kind)).NotOnlySignedIn();
             return Results.Ok(await triggers.RunPageActionAsync(access.Project, HostingEndpoints.Kind(kind), access.Role, context.CurrentUser(), request, token));
         });
         // What people did to an environment's runs: the History section's Automation list.

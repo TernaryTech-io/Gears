@@ -1,3 +1,8 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Spectre.Console;
 
@@ -6,26 +11,205 @@ namespace Ternary.Gears.Cli;
 /// <summary>
 /// What each <c>gears</c> command does. Commands are thin wrappers over these, so tests can run
 /// them against an in-memory server (<paramref name="clientFactory"/>) and read the output.
-/// Every method returns the process exit code: 0 for success.
+/// Every method returns the process exit code: 0 for success. <paramref name="openBrowser"/> opens
+/// an address in the browser and says whether it could (tests sign in there themselves).
 /// </summary>
-public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient>? clientFactory = null, CliConfig? config = null)
+public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient>? clientFactory = null, CliConfig? config = null,
+    Func<string, bool>? openBrowser = null)
 {
     private readonly CliConfig _config = config ?? CliConfig.Load();
     private readonly Func<Uri, string, GearsClient> _clientFactory = clientFactory ?? ((server, token) => new GearsClient(server, token));
+    private readonly Func<string, bool> _openBrowser = openBrowser ?? OpenBrowser;
+
+    /// <summary>How long <c>gears login</c> waits for the browser.</summary>
+    public static readonly TimeSpan BrowserWait = TimeSpan.FromMinutes(5);
 
     // ---- Account ----
 
-    public async Task<int> LoginAsync(string server, string? token, CancellationToken cancel = default)
+    /// <summary>
+    /// Signs in to <paramref name="server"/> (Authentication plan, AU8): with <paramref name="token"/>
+    /// when given, a pasted token with <paramref name="paste"/>, a device code with
+    /// <paramref name="device"/>, and otherwise in the browser, falling back to a device code
+    /// when no browser opens.
+    /// </summary>
+    public async Task<int> LoginAsync(string server, string? token, bool device = false, bool paste = false, CancellationToken cancel = default)
     {
         server = CliConfig.Normalize(server);
-        token ??= console.Prompt(new TextPrompt<string>($"Personal access token for {Markup.Escape(server)} (create one on the Studio's Account page):").Secret());
+        if (!Uri.TryCreate(server, UriKind.Absolute, out var address) || address.Scheme is not ("http" or "https"))
+            throw new CliException($"'{server}' isn't a server address: give it as http://host:port or https://host.");
+        DateTime? expires = null;
+        if (token is null && paste)
+            token = console.Prompt(new TextPrompt<string>($"Personal access token for {Markup.Escape(server)} (create one on the Studio's Account page):").Secret());
+        if (token is null)
+        {
+            var issued = device ? await DeviceLoginAsync(server, cancel) : await BrowserLoginAsync(server, cancel) ?? await DeviceLoginAsync(server, cancel);
+            token = issued.Token;
+            expires = issued.Expires;
+        }
         using var client = _clientFactory(new Uri(server + "/"), token.Trim());
         var me = await client.MeAsync(cancel);
         _config.Servers[server] = new ServerCredential(token.Trim(), me.Email);
         _config.DefaultServer = server;
         _config.Save();
         console.MarkupLine($"[green]Signed in[/] to {Markup.Escape(server)} as {Markup.Escape(me.Name)} ({Markup.Escape(me.Email)}).");
+        if (expires is { } until)
+            console.MarkupLine($"The token lasts until {until.ToLocalTime():d}: run gears login again then.");
         return 0;
+    }
+
+    /// <summary>The name of the token <c>gears login</c> gets: this machine's.</summary>
+    private static string TokenName => $"gears CLI on {Environment.MachineName}";
+
+    /// <summary>
+    /// Signs in in the browser: listens on a loopback port, opens the Studio's approval page with
+    /// a PKCE challenge, and trades the code it sends back for a token.
+    /// </summary>
+    /// <returns>The token, or <see langword="null"/> when no browser could be opened.</returns>
+    private async Task<CliToken?> BrowserLoginAsync(string server, CancellationToken cancel)
+    {
+        var verifier = Base64Url(RandomNumberGenerator.GetBytes(32));
+        var challenge = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+        var state = Base64Url(RandomNumberGenerator.GetBytes(16));
+        string authorize;
+        using (var anonymous = _clientFactory(new Uri(server + "/"), ""))
+            authorize = (await anonymous.CliPagesAsync(cancel))?.AuthorizeUrl ?? $"{server}/cli/authorize";
+        var (listener, port) = Listen();
+        using var _ = listener;
+        var redirect = $"http://127.0.0.1:{port}/callback";
+        var url = $"{authorize}?redirect_uri={Uri.EscapeDataString(redirect)}&code_challenge={challenge}&code_challenge_method=S256"
+            + $"&state={state}&name={Uri.EscapeDataString(TokenName)}";
+        if (!_openBrowser(url))
+        {
+            console.MarkupLine("No browser could be opened here, so sign in with a code instead.");
+            return null;
+        }
+        console.MarkupLine("Sign in in the browser that just opened. If none did, open:");
+        console.WriteLine(url);
+
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        wait.CancelAfter(BrowserWait);
+        await using var stop = wait.Token.Register(listener.Stop);
+        while (true)
+        {
+            HttpListenerContext context;
+            try
+            {
+                context = await listener.GetContextAsync();
+            }
+            catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException && wait.IsCancellationRequested)
+            {
+                cancel.ThrowIfCancellationRequested();
+                throw new CliException($"Nothing came back from the browser in {BrowserWait.TotalMinutes:0} minutes. Run gears login again, or gears login --device.");
+            }
+            // Only this sign-in's answer counts: another page can't hand the CLI a code of its own.
+            var query = context.Request.QueryString;
+            if (context.Request.Url?.AbsolutePath != "/callback" || query["state"] != state)
+            {
+                Answer(context, 404, "Not found.");
+                continue;
+            }
+            if (query["error"] is { } error)
+            {
+                Answer(context, 200, "The sign-in was refused. You can close this tab.");
+                throw new CliException(error == "access_denied" ? "The sign-in was refused in the browser." : $"The sign-in failed: {error}.");
+            }
+            Answer(context, 200, "Signed in to the Gears CLI. You can close this tab and go back to the terminal.");
+            using var anonymous = _clientFactory(new Uri(server + "/"), "");
+            return await anonymous.CliTokenAsync(query["code"], verifier, redirect, null, cancel);
+        }
+    }
+
+    /// <summary>Signs in with a device code: shows it, then waits for someone to approve it in the Studio.</summary>
+    private async Task<CliToken> DeviceLoginAsync(string server, CancellationToken cancel)
+    {
+        using var anonymous = _clientFactory(new Uri(server + "/"), "");
+        var start = await anonymous.StartDeviceAsync(TokenName, cancel);
+        console.MarkupLine($"To sign in, open [bold]{Markup.Escape(start.VerificationUri)}[/] on any device and enter [bold]{Markup.Escape(start.UserCode)}[/]");
+        console.MarkupLine($"(or open {Markup.Escape(start.VerificationUriComplete)}). The code works for {start.ExpiresIn / 60} minutes.");
+        var interval = TimeSpan.FromSeconds(Math.Max(start.Interval, 1));
+        while (true)
+        {
+            await Task.Delay(interval, cancel);
+            try
+            {
+                return await anonymous.CliTokenAsync(null, null, null, start.DeviceCode, cancel);
+            }
+            catch (GearsApiException ex) when (ex.Code == "authorization_pending")
+            {
+            }
+            catch (GearsApiException ex) when (ex.Code == "slow_down")
+            {
+                interval += TimeSpan.FromSeconds(5);
+            }
+        }
+    }
+
+    private static void Answer(HttpListenerContext context, int status, string message)
+    {
+        var page = Encoding.UTF8.GetBytes($"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Gears CLI</title></head>"
+            + $"<body style=\"font-family: system-ui, sans-serif; margin: 3rem\"><p>{WebUtility.HtmlEncode(message)}</p></body></html>");
+        context.Response.StatusCode = status;
+        context.Response.ContentType = "text/html; charset=utf-8";
+        context.Response.Headers["Cache-Control"] = "no-store";
+        context.Response.ContentLength64 = page.Length;
+        context.Response.OutputStream.Write(page);
+        context.Response.Close();
+    }
+
+    /// <summary>
+    /// A listener on a free loopback port. The port is free when asked for, but something else can
+    /// take it before the listener starts: then another one is tried.
+    /// </summary>
+    private static (HttpListener Listener, int Port) Listen()
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var port = FreePort();
+            var listener = new HttpListener();
+            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+            try
+            {
+                listener.Start();
+                return (listener, port);
+            }
+            catch (HttpListenerException) when (attempt < 5)
+            {
+                listener.Close();
+            }
+        }
+    }
+
+    private static int FreePort()
+    {
+        using var socket = new TcpListener(IPAddress.Loopback, 0);
+        socket.Start();
+        return ((IPEndPoint)socket.LocalEndpoint).Port;
+    }
+
+    private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    /// <summary>
+    /// Opens <paramref name="url"/> in the default browser. No browser on a Linux machine without a
+    /// display (over SSH, in a container): the device code is used instead.
+    /// </summary>
+    public static bool OpenBrowser(string url)
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
+            else if (OperatingSystem.IsMacOS())
+                Process.Start("open", [url])?.Dispose();
+            else if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")) || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
+                Process.Start("xdg-open", [url])?.Dispose();
+            else
+                return false;
+            return true;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException)
+        {
+            return false;
+        }
     }
 
     public Task<int> LogoutAsync(string? server)

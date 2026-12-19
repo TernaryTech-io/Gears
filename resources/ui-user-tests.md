@@ -149,7 +149,81 @@ its value. After revoking, it's gone, and `gears login` with it fails.
 
 **Response:**
 
+### 2.9 `gears login` in the browser
+**Steps:** Sign out of the Studio. Run `gears login --server <the Studio's address>`. Sign in in
+the browser that opens (with a password, or through an identity provider), then **Allow**.
+Run `gears projects`.
+**Expected:** The browser asks you to sign in first, then shows "Sign in the Gears CLI" with
+this machine's name. After Allow, the tab says you can close it, the terminal says "Signed in",
+and `gears projects` lists your projects. The token is on your Account page, and the Users
+page's sign-in log shows "CLI signed in". **Refuse** instead: the terminal says the sign-in was
+refused.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
+### 2.10 `gears login --device`
+**Steps:** Run `gears login --server <address> --device`. Open the address it shows, on any
+device, signed in. Enter the code, then **Allow**.
+**Expected:** The page shows the machine's name and a warning to allow only your own codes.
+After Allow, the terminal says "Signed in" within a few seconds. A made-up code is refused.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
 ---
+
+### 2.11 Provisioning from Pocket ID (SCIM)
+**Steps:** On Department or Enterprise, open Settings › Sign-in, edit the Pocket ID provider, and
+under **Provisioning (SCIM)** choose **Make a token**. In Pocket ID, on the client's SCIM tab,
+enter the address and the token, then **Sync now**.
+**Expected:**
+- Pocket ID's users who may use the client appear in Administration › Users before they sign in,
+  and their first sign-in finds them (just-in-time can be off).
+- The card shows when the token was last used.
+- Users made by hand and the break-glass admin are untouched.
+- Disabling a user in Pocket ID shows them as "Turned off by Pocket ID" after the next sync;
+  enabling them turns them on again.
+- Deleting a user in Pocket ID disables them in Gears, removes their link and revokes their
+  access tokens; the sign-in log shows Deprovisioned.
+- A Pocket ID group mapped to a Gears group puts its members in it.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
+### 2.12 A second factor (authenticator app)
+**Steps:** As a user with a password, open Account → Second factor → **Set up an authenticator**.
+Scan the QR code with an authenticator app (or type the key), enter its code, and save the
+recovery codes. Sign out and sign in again with the password. Then try a code already used, a
+recovery code, **New recovery codes**, and **Turn off**.
+**Expected:**
+- The app shows "Gears (instance name)" and the email. After the code, the card says On, with
+  10 recovery codes left. Other browsers signed in as the user are signed out.
+- After the password, the sign-in page asks for a code; the app's code signs in. A code used
+  once is refused. A recovery code signs in once (9 left), and Users' sign-in log says so.
+- New recovery codes need a code from the app; the old ones stop working.
+- Turning it off needs the password; then the password alone signs in.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
+### 2.13 A second factor required of break-glass admins
+**Steps:** As the break-glass admin without a second factor, open Settings › Sign-in and turn on
+**Break-glass admins need a second factor**. Then, as another admin, use Users → **Reset second
+factor** on them.
+**Expected:**
+- At once, "Set up a second factor" opens, and no other page opens until it's done (or **Sign
+  out**). After setting up, the Studio opens as usual, and Account won't turn it off.
+- Users shows a 2FA badge on them. After the reset, their password alone signs them in, and the
+  setup page opens again before anything else.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
 
 ## 3. Studio shell
 
@@ -360,6 +434,76 @@ Developer or Editor; admins count too). Try to give a sixth user one.
 ### 6.6 Viewers are free
 **Steps:** With all seats used (6.5), add another user as a **Viewer**.
 **Expected:** It's allowed. The seat counts don't change; the Viewers count goes up.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
+### 6.7 Groups give roles
+**Steps:** As an admin, open Administration › Users › **Groups**. Make a group "Ops" and add a user
+who isn't on the project. In the project's Members, under **Groups with a role**, give Ops the
+Builder role.
+**Expected:**
+- The user is listed in Members as Builder, with "Builder through Ops" and no role of their own.
+- They can open the project and edit the model.
+- **Remove** isn't offered for them. Taking Ops' role away takes them off the project.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
+### 6.8 Group names per environment
+**Steps:** Make server groups "Finance" (with user A) and "Finance testers" (with user B), both
+users Editors. Limit a page to Finance (Pages › menu). In the Members page's **Groups in
+Development** card, **Map a name**: Finance → Finance testers. Switch the top bar to Production.
+**Expected:**
+- In Development, the card shows Finance as Mapped and Used, with B in it. B sees the page and A
+  doesn't.
+- In Production, Finance is the group of the same name: A sees the page, B doesn't.
+- A name a page uses that no group has is flagged with a warning.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
+### 6.9 An app for someone who isn't on the project
+**Steps:** As the project's Owner, open Members › **App access**. Give the Development app to a
+user who is on no project (or to a group they're in). Sign in as them.
+**Expected:**
+- They land on **Apps**, or straight in the app if it's their only one. The side menu has only
+  Apps and Account, and the command palette offers no project.
+- The app opens as a Viewer: pages and files are view only, and the environment switch offers
+  only Development.
+- Its user menu has **Your apps** and **Sign out**, not "Back to the Studio".
+- The project's address in the Studio, and Production's app, both say not found.
+- Removing the grant takes the app off their Apps page.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
+### 6.10 A page open to everyone signed in
+**Steps:** In the Navigation Builder, set a page's **Who can open it** to **Anyone signed in to
+Gears** and save. Send its address to a user with no project and no app.
+**Expected:**
+- The page shows the "Signed in" badge. The option isn't offered for the Files page.
+- The user opens the address and sees only that page in the app's menu, with its data.
+- Other pages, the Files page and Production's app say not found.
+- Setting the page back to Everyone in the project makes the address not found for them.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
+### 6.11 A form viewers can submit
+**Steps:** On a page, add a Form in Create mode with a text input and a file input, and turn on
+**Viewers can submit**. As a Viewer (or someone given the app), fill it in, attach a file and
+submit.
+**Expected:**
+- The record is created with the text and the file.
+- The same form without **Viewers can submit** refuses them with "can be submitted by Editors and
+  up only".
+- They still can't edit or delete records, or upload into the Files page.
 - [ ] Pass
 - [ ] Fail
 

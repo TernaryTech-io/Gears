@@ -8,7 +8,7 @@ namespace Ternary.Gears.Core.Tests;
 public class GearsServiceTests
 {
     [Fact]
-    public async Task Setup_ActivatesAndCreatesTheFirstAdmin_LinkedToTheTernaryAccount()
+    public async Task Setup_ActivatesAndCreatesTheFirstAdmin_WithAPassword()
     {
         using var host = new GearsHost();
         Assert.False(host.Setup.IsComplete);
@@ -18,24 +18,49 @@ public class GearsServiceTests
 
         Assert.True(host.Setup.IsComplete);
         Assert.True(admin.IsAdmin);
-        Assert.Null(admin.PasswordHash);
-        Assert.Equal(["ternary"], host.Users.LoginsOf(admin.Id));
-        Assert.Equal(admin.Id, host.Users.FindByExternalLogin(GearsUser.TernaryProvider, "dev-account")!.Id);
+        // The Ternary account only activates: the admin signs in with the password, and isn't linked to it.
+        Assert.Equal(admin.Id, host.Users.VerifyPassword("dev@ternary.local", GearsHost.AdminPassword)!.Id);
+        Assert.Empty(host.Users.LoginsOf(admin.Id));
+        Assert.Null(host.Users.FindByExternalLogin(GearsUser.TernaryProvider, "dev-account"));
+        Assert.False(host.Setup.NeedsRecovery);
         var status = host.Licenses.Status();
         Assert.Equal((LicenseState.Valid, Edition.Community), (status.State, status.Claims!.Edition));
         Assert.Equal(new LicenseUsage(0, 1, 0, 0), status.Usage);
     }
 
     [Fact]
+    public async Task Recovery_SetsAnAdminPassword_OnlyWhileNoAdminHasOne()
+    {
+        using var host = new GearsHost();
+        var admin = await host.ActivateAsync();
+        Assert.False(host.Setup.NeedsRecovery);
+        Assert.Equal(GearsError.Conflict, Assert.Throws<GearsException>(() => host.Setup.Recover(host.Setup.RecoveryCode, admin.Email, "a new passphrase")).Error);
+
+        // An admin set up when Ternary accounts signed in has no password.
+        admin.PasswordHash = null;
+        host.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Update(admin);
+        Assert.True(host.Setup.NeedsRecovery);
+
+        Assert.Equal(GearsError.Forbidden, Assert.Throws<GearsException>(() => host.Setup.Recover("not-the-code", admin.Email, "a new passphrase")).Error);
+        Assert.Equal(GearsError.Validation, Assert.Throws<GearsException>(() => host.Setup.Recover(host.Setup.RecoveryCode, "nobody@example.com", "a new passphrase")).Error);
+        Assert.Equal(GearsError.Validation, Assert.Throws<GearsException>(() => host.Setup.Recover(host.Setup.RecoveryCode, admin.Email, "short")).Error);
+
+        Assert.True(host.Setup.Recover(host.Setup.RecoveryCode, admin.Email, "a new passphrase").BreakGlass);
+        Assert.NotNull(host.Users.VerifyPassword(admin.Email, "a new passphrase"));
+        Assert.False(host.Setup.NeedsRecovery);
+        Assert.Equal(GearsError.Conflict, Assert.Throws<GearsException>(() => host.Setup.Recover(host.Setup.RecoveryCode, admin.Email, "another passphrase")).Error);
+    }
+
+    [Fact]
     public async Task Setup_NeedsTheSetupCode_AndRunsOnce()
     {
         using var host = new GearsHost();
-        var wrong = await Assert.ThrowsAsync<GearsException>(() => host.Setup.StartActivationAsync("not-the-code", "x"));
+        var wrong = await Assert.ThrowsAsync<GearsException>(() => host.Setup.StartActivationAsync("not-the-code", "x", "a@b.co", "A", GearsHost.AdminPassword));
         Assert.Equal(GearsError.Forbidden, wrong.Error);
 
         await host.ActivateAsync();
 
-        var again = await Assert.ThrowsAsync<GearsException>(() => host.Setup.StartActivationAsync(host.Setup.SetupCode, "x"));
+        var again = await Assert.ThrowsAsync<GearsException>(() => host.Setup.StartActivationAsync(host.Setup.SetupCode, "x", "a@b.co", "A", GearsHost.AdminPassword));
         Assert.Equal(GearsError.Conflict, again.Error);
     }
 
@@ -148,6 +173,124 @@ public class GearsServiceTests
 
         Assert.Equal(GearsError.Conflict, Assert.Throws<GearsException>(() => host.Users.Update(admin.Id, null, isAdmin: false, null)).Error);
         Assert.Equal(GearsError.Conflict, Assert.Throws<GearsException>(() => host.Users.Update(admin.Id, null, null, disabled: true)).Error);
+    }
+
+    [Fact]
+    public async Task BreakGlass_TheFirstAdminIsOne_AndOneStaysEnabled()
+    {
+        using var host = new GearsHost(Edition.Enterprise);
+        var admin = await host.ActivateAsync();
+        Assert.True(admin.BreakGlass);
+        Conflict(() => host.Users.Update(admin.Id, null, null, null, breakGlass: false)); // the last one
+        Conflict(() => host.Users.Link(admin.Id, "pocket-id", "subject-1"));
+
+        var second = host.Users.Create("second@example.com", "Second", "correct horse battery", isAdmin: true);
+        Assert.False(second.BreakGlass);
+        var viewer = host.Users.Create("viewer@example.com", "Viewer", "correct horse battery");
+        Conflict(() => host.Users.Update(viewer.Id, null, null, null, breakGlass: true)); // not an admin
+        var linked = host.Users.Create("linked@example.com", "Linked", "correct horse battery", isAdmin: true);
+        host.Users.Link(linked.Id, "pocket-id", "subject-2");
+        Conflict(() => host.Users.Update(linked.Id, null, null, null, breakGlass: true)); // linked
+
+        Assert.True(host.Users.Update(second.Id, null, null, null, breakGlass: true).BreakGlass);
+        Conflict(() => host.Users.Update(second.Id, null, isAdmin: false, null)); // break-glass stays admin
+        Assert.False(host.Users.Update(admin.Id, null, null, null, breakGlass: false).BreakGlass);
+        Conflict(() => host.Users.Update(second.Id, null, null, disabled: true)); // now the last one
+
+        static void Conflict(Action action) => Assert.Equal(GearsError.Conflict, Assert.Throws<GearsException>(action).Error);
+    }
+
+    [Fact]
+    public async Task BreakGlass_IsGivenToPasswordAdmins_OnInstancesFromBefore()
+    {
+        using var host = new GearsHost();
+        var admin = await host.ActivateAsync();
+        admin.BreakGlass = false;
+        host.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Update(admin);
+
+        Assert.Equal(1, host.Users.EnsureBreakGlass());
+        Assert.True(host.Users.Get(admin.Id).BreakGlass);
+        Assert.Equal(0, host.Users.EnsureBreakGlass());
+    }
+
+    [Fact]
+    public async Task ResetFromServer_GivesAnAdminATemporaryPassword()
+    {
+        using var host = new GearsHost();
+        var admin = await host.ActivateAsync();
+        host.Users.Create("viewer@example.com", "Viewer", "correct horse battery");
+
+        var (reset, temporary) = host.Users.ResetFromServer("DEV@ternary.local");
+        Assert.Equal(admin.Id, reset.Id);
+        Assert.True(reset.MustChangePassword);
+        Assert.Equal((admin.Id, SignInOutcome.Success), (host.Users.CheckPassword(admin.Email, temporary).User!.Id, host.Users.CheckPassword(admin.Email, temporary).Outcome));
+        Assert.Null(host.Users.VerifyPassword(admin.Email, GearsHost.AdminPassword));
+        Assert.Equal(GearsError.NotFound, Assert.Throws<GearsException>(() => host.Users.ResetFromServer("viewer@example.com")).Error);
+        Assert.Equal(GearsError.NotFound, Assert.Throws<GearsException>(() => host.Users.ResetFromServer("nobody@example.com")).Error);
+    }
+
+    [Fact]
+    public async Task CheckPassword_SaysWhy_ForTheLog()
+    {
+        using var host = new GearsHost();
+        var admin = await host.ActivateAsync();
+
+        Assert.Equal(SignInOutcome.WrongPassword, host.Users.CheckPassword(admin.Email, "wrong password!!").Outcome);
+        Assert.Equal(admin.Id, host.Users.CheckPassword(admin.Email, "wrong password!!").User!.Id);
+        Assert.Equal(SignInOutcome.UnknownEmail, host.Users.CheckPassword("nobody@example.com", "whatever").Outcome);
+        Assert.Equal(SignInOutcome.UnknownEmail, host.Users.CheckPassword("not an email", "whatever").Outcome);
+        Assert.Equal(SignInOutcome.Success, host.Users.CheckPassword(admin.Email, GearsHost.AdminPassword).Outcome);
+    }
+
+    [Fact]
+    public async Task Sessions_EndOnlyTheirUsers_AndDisablingOrAResetEndsThemAll()
+    {
+        using var host = new GearsHost(Edition.Enterprise);
+        var admin = await host.ActivateAsync();
+        var user = host.Users.Create("user@example.com", "User", "correct horse battery");
+        var db = host.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>();
+        var sessions = host.Services.GetRequiredService<Users.SessionService>();
+        GearsSession Open(GearsUser who, DateTime lastSeen) => db.Insert(new GearsSession
+        {
+            UserId = who.Id, Method = "password", Created = lastSeen, LastSeen = lastSeen, AbsoluteExpiry = DateTime.UtcNow.AddDays(7)
+        });
+        var mine = Open(admin, DateTime.UtcNow);
+        var theirs = Open(user, DateTime.UtcNow);
+        Open(user, DateTime.UtcNow);
+
+        Assert.Equal(GearsError.NotFound, Assert.Throws<GearsException>(() => sessions.End(admin.Id, theirs.Id)).Error);
+        Assert.Equal(1, sessions.EndAll(user.Id, keep: theirs.Id));
+        Assert.Equal(theirs.Id, Assert.Single(sessions.List(user.Id)).Id);
+        host.Users.Update(user.Id, null, null, disabled: true);
+        Assert.Empty(sessions.List(user.Id));
+
+        host.Users.ResetPassword(admin.Id);
+        Assert.Empty(sessions.List(admin.Id));
+        Assert.Null(sessions.Find(mine.Id));
+
+        Open(admin, DateTime.UtcNow.AddHours(-9));
+        Open(admin, DateTime.UtcNow);
+        Assert.Equal(1, sessions.Prune(TimeSpan.FromHours(8)));
+    }
+
+    [Fact]
+    public async Task SignInLog_KeepsRecentEvents_AndPrunesOldOnes()
+    {
+        using var host = new GearsHost();
+        var admin = await host.ActivateAsync();
+        var log = host.Services.GetRequiredService<Users.SignInLog>();
+        log.Record(admin, null, "password", SignInOutcome.Success, "10.0.0.1", "Browser");
+        log.Record(null, "Nobody@Example.com", "password", SignInOutcome.UnknownEmail, "10.0.0.2");
+        host.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Insert(new SignInEvent
+        {
+            At = DateTime.UtcNow - Users.SignInLog.Retention - TimeSpan.FromDays(1), Email = "old@example.com", Method = "password"
+        });
+
+        var recent = log.Recent();
+        Assert.Equal(new[] { "nobody@example.com", admin.Email }.Order(), recent.Select(e => e.Email).Order());
+        Assert.Equal(admin.Id.ToString(), Assert.Single(log.Recent(admin.Id)).UserId);
+        Assert.Equal(1, log.Prune());
+        Assert.Equal(0, log.Prune());
     }
 
     [Fact]

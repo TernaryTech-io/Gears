@@ -129,6 +129,13 @@ public sealed class AppNavigation
     /// </summary>
     public Dictionary<string, List<string>> Access { get; set; } = [];
 
+    /// <summary>
+    /// Pages anyone signed in to Gears can open, to view, by name (Authentication plan AU11): a
+    /// shared dashboard, a landing page or a contact form. Off unless a page is listed; a listed
+    /// page isn't limited to groups.
+    /// </summary>
+    public List<string> SignedIn { get; set; } = [];
+
     /// <summary>The built-in Files page; none when the app hasn't one.</summary>
     public AppFilesPage? Files { get; set; }
 
@@ -313,6 +320,10 @@ public static class AppBuilderRules
         Walk(navigation.Menu, 1, null);
         issues.AddRange(navigation.Hidden.Where(n => !known.Contains(n)).Select(n => $"There's no page named {n} to hide."));
         issues.AddRange(navigation.Access.Keys.Where(n => !known.Contains(n)).Select(n => $"There's no page named {n} to limit."));
+        issues.AddRange(navigation.SignedIn.Where(n => !known.Contains(n) || n == FilesPage).Select(n => n == FilesPage
+            ? "The Files page can't be opened by everyone signed in."
+            : $"There's no page named {n} to open to everyone signed in."));
+        issues.AddRange(navigation.SignedIn.Where(navigation.Access.ContainsKey).Select(n => $"{n} is open to everyone signed in, so it can't be limited to groups too."));
         foreach (var (page, groups) in navigation.Access)
         {
             if (groups is not { Count: > 0 })
@@ -325,16 +336,21 @@ public static class AppBuilderRules
 
     /// <summary>
     /// Whether someone may open a page (File-Storage-Plan S6a step 3): Builders and up always may;
-    /// anyone else when the page isn't limited, or they're in one of its groups (by name, case aside).
+    /// anyone else when the page is open to everyone signed in (AU11), isn't limited, or they're
+    /// in one of its groups (by name, case aside). Someone who's only signed in
+    /// (<see cref="Projects.AppAudience.SignedIn"/>) opens only the pages open to everyone.
     /// </summary>
     /// <param name="navigation">The menu at the environment's commit.</param>
     /// <param name="page">The page's name.</param>
     /// <param name="role">Their role on the project.</param>
     /// <param name="groups">Their User Groups in the environment.</param>
-    public static bool CanOpen(AppNavigation navigation, string page, ProjectRole role, IReadOnlyCollection<string> groups)
-        => role >= ProjectRole.Builder
-            || navigation.Access.FirstOrDefault(a => string.Equals(a.Key, page, StringComparison.OrdinalIgnoreCase)).Value is not { Count: > 0 } allowed
-            || allowed.Any(g => groups.Contains(g, StringComparer.OrdinalIgnoreCase));
+    /// <param name="audience">How someone who isn't on the project opens the app; <see langword="null"/> for a member.</param>
+    public static bool CanOpen(AppNavigation navigation, string page, ProjectRole role, IReadOnlyCollection<string> groups, Projects.AppAudience? audience = null)
+        => audience != Projects.AppAudience.SignedIn && role >= ProjectRole.Builder
+            || navigation.SignedIn.Contains(page, StringComparer.OrdinalIgnoreCase)
+            || audience != Projects.AppAudience.SignedIn
+                && (navigation.Access.FirstOrDefault(a => string.Equals(a.Key, page, StringComparison.OrdinalIgnoreCase)).Value is not { Count: > 0 } allowed
+                    || allowed.Any(g => groups.Contains(g, StringComparer.OrdinalIgnoreCase)));
 
     /// <summary>
     /// Whether someone may use a module (its data items), File-Storage-Plan S6a step 3b: when a page
@@ -342,13 +358,15 @@ public static class AppBuilderRules
     /// they aren't in is theirs no more than those pages are.
     /// </summary>
     /// <param name="pages">The pages at the environment's commit.</param>
-    public static bool CanUseModule(AppNavigation navigation, IEnumerable<Pages.PageDocument> pages, string module, ProjectRole role, IReadOnlyCollection<string> groups)
+    /// <param name="audience">How someone who isn't on the project opens the app: someone only signed in uses only modules a page open to everyone places.</param>
+    public static bool CanUseModule(AppNavigation navigation, IEnumerable<Pages.PageDocument> pages, string module, ProjectRole role, IReadOnlyCollection<string> groups,
+        Projects.AppAudience? audience = null)
     {
-        if (role >= ProjectRole.Builder)
+        if (audience is null && role >= ProjectRole.Builder)
             return true;
         var placing = pages.Where(p => Pages.PageRules.All(p).Any(c => c.Component.Type == Pages.ComponentCatalog.Module
             && string.Equals(c.Component.Props.GetValueOrDefault("module")?.GetValue<string>(), module, StringComparison.OrdinalIgnoreCase))).ToList();
-        return placing.Count == 0 || placing.Any(p => CanOpen(navigation, p.Name, role, groups));
+        return placing.Count == 0 && audience != Projects.AppAudience.SignedIn || placing.Any(p => CanOpen(navigation, p.Name, role, groups, audience));
     }
 
     /// <summary>Points the menu at a renamed page.</summary>
@@ -359,6 +377,7 @@ public static class AppBuilderRules
         navigation.Hidden = [.. navigation.Hidden.Select(n => n == from ? to : n)];
         if (navigation.Access.Remove(from, out var groups))
             navigation.Access[to] = groups;
+        navigation.SignedIn = [.. navigation.SignedIn.Select(n => n == from ? to : n)];
     }
 
     /// <summary>Takes a deleted page out of the menu; its sub-pages move up to its place.</summary>
@@ -369,6 +388,7 @@ public static class AppBuilderRules
         navigation.Menu = Without(navigation.Menu, name);
         navigation.Hidden.Remove(name);
         navigation.Access.Remove(name);
+        navigation.SignedIn.Remove(name);
     }
 
     private static IEnumerable<AppMenuItem> Items(IEnumerable<AppMenuItem> items) => items.SelectMany(i => Items(i.Children).Prepend(i));

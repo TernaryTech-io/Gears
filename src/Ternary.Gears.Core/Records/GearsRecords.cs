@@ -42,6 +42,25 @@ public class GearsInstance : RecordBase, IGearsRecord
 
     /// <summary>The last check-in error, cleared on success.</summary>
     public string? LastCheckInError { get; set; }
+
+    /// <summary>
+    /// Only break-glass admins sign in with a password; everyone else uses an identity provider
+    /// (Authentication plan, AU3). Off by default.
+    /// </summary>
+    public bool PasswordsForBreakGlassOnly { get; set; }
+
+    /// <summary>
+    /// How long access tokens last, in days, for people who sign in through an identity provider
+    /// (Authentication plan, AU8), so someone removed there loses CLI access in time. 0 means
+    /// <see cref="Users.AccessTokenService.DefaultSsoTokenDays"/>.
+    /// </summary>
+    public int SsoTokenDays { get; set; }
+
+    /// <summary>
+    /// Break-glass admins need a second factor (an authenticator code) to sign in with their
+    /// password (AU10, decision 9). Off by default; one without it sets it up at the next sign-in.
+    /// </summary>
+    public bool RequireSecondFactorForBreakGlass { get; set; }
 }
 
 /// <summary>
@@ -55,20 +74,38 @@ public class UserLogin : RecordBase, IGearsRecord
     /// <summary>The user.</summary>
     public Key UserId { get; set; } = Key.NewKey();
 
-    /// <summary>The provider: <see cref="GearsUser.TernaryProvider"/>, or an SSO scheme name.</summary>
+    /// <summary>
+    /// The <see cref="IdentityProvider"/>'s id (not its slug, which can change), or
+    /// <see cref="GearsUser.TernaryProvider"/> from earlier versions.
+    /// </summary>
     [DbIndex(GroupId = 1, Unique = true)]
     public string Provider { get; set; } = string.Empty;
 
-    /// <summary>The user's id at that provider.</summary>
+    /// <summary>The user's id at that provider (OpenID Connect's <c>sub</c>), which never changes, unlike an email.</summary>
     [DbIndex(GroupId = 1, Unique = true)]
     public string Subject { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The issuer that vouched for <see cref="Subject"/>. A subject is unique only within its
+    /// issuer, so a provider whose issuer is changed doesn't match its old links.
+    /// </summary>
+    public string Issuer { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The user's <c>userName</c> at the provider, when the provider provisions over SCIM (AU9):
+    /// what it looks users up by. <see langword="null"/> for a link made only at sign-in.
+    /// </summary>
+    public string? ScimUserName { get; set; }
 }
 
 /// <summary>A person who can sign in to this instance.</summary>
 [DbTable("gears_users")]
 public class GearsUser : RecordBase, IGearsRecord
 {
-    /// <summary>The <see cref="UserLogin.Provider"/> for Ternary platform accounts.</summary>
+    /// <summary>
+    /// The <see cref="UserLogin.Provider"/> earlier versions gave Ternary platform accounts. Ternary
+    /// accounts no longer sign in, and their links are ignored.
+    /// </summary>
     public const string TernaryProvider = "ternary";
 
     /// <summary>The sign-in email, stored lower-case.</summary>
@@ -89,6 +126,382 @@ public class GearsUser : RecordBase, IGearsRecord
 
     /// <summary>A disabled user can't sign in and takes no seat.</summary>
     public bool Disabled { get; set; }
+
+    /// <summary>
+    /// A break-glass admin: always signs in with a password, whatever other sign-in is set up, and
+    /// is never linked to an identity provider. Gears keeps at least one enabled.
+    /// </summary>
+    public bool BreakGlass { get; set; }
+
+    /// <summary>When the user last signed in, or <see langword="null"/> if never.</summary>
+    public DateTime? LastSignIn { get; set; }
+
+    /// <summary>
+    /// The <see cref="IdentityProvider"/> whose group mapping made the user an admin (AU4), which
+    /// takes it away when the group goes; <see langword="null"/> when it was given by hand.
+    /// </summary>
+    public string? AdminSource { get; set; }
+
+    /// <summary>
+    /// The <see cref="IdentityProvider"/> whose sign-in created the user (just-in-time), or
+    /// <see langword="null"/> for a user made by hand or at setup.
+    /// </summary>
+    public string? CreatedBy { get; set; }
+
+    /// <summary>
+    /// The <see cref="IdentityProvider"/> that turned the user off over SCIM (AU9), which can turn
+    /// them on again; <see langword="null"/> when disabled by hand, which only an admin undoes.
+    /// </summary>
+    public string? DisabledBy { get; set; }
+
+    /// <summary>
+    /// The authenticator's TOTP secret, protected (AU10): a password sign-in needs a code from it
+    /// too. <see langword="null"/> without a second factor.
+    /// </summary>
+    public string? TotpSecret { get; set; }
+
+    /// <summary>A secret being set up, protected, until a code from it confirms it.</summary>
+    public string? TotpPendingSecret { get; set; }
+
+    /// <summary>The last time step whose code was used, so each code works once.</summary>
+    public long TotpLastStep { get; set; }
+
+    /// <summary>The unused recovery codes' SHA-256 hashes, separated by spaces.</summary>
+    public string? TotpRecoveryCodes { get; set; }
+
+    /// <summary>When the second factor was set up, in UTC.</summary>
+    public DateTime? TotpEnabledAt { get; set; }
+}
+
+/// <summary>
+/// A signed-in Studio session (Authentication plan, AU2). The cookie carries only its id; the
+/// authentication ticket is kept here, so a session can be ended from the server.
+/// </summary>
+[DbTable("gears_sessions")]
+public class GearsSession : RecordBase, IGearsRecord
+{
+    /// <summary>The user.</summary>
+    [DbIndex]
+    public Key UserId { get; set; } = Key.NewKey();
+
+    /// <summary>How they signed in: <c>password</c>, <c>setup</c>, <c>recovery</c> or <c>sso</c>.</summary>
+    public string Method { get; set; } = string.Empty;
+
+    /// <summary>The <see cref="IdentityProvider"/>'s id, for a sign-in through one.</summary>
+    public string? Provider { get; set; }
+
+    /// <summary>The user's subject at the identity provider, for its logout (AU5).</summary>
+    public string? ProviderSubject { get; set; }
+
+    /// <summary>The identity provider's session id (<c>sid</c>), when it sent one, for its logout (AU5).</summary>
+    public string? ProviderSessionId { get; set; }
+
+    /// <summary>
+    /// The ID token of the sign-in, protected with Data Protection: the <c>id_token_hint</c> when
+    /// signing out at the provider too (AU5). Nothing else uses it.
+    /// </summary>
+    public string? ProviderIdToken { get; set; }
+
+    /// <summary>When they signed in, in UTC.</summary>
+    public DateTime Created { get; set; }
+
+    /// <summary>When the session was last used, in UTC (updated at most once a minute).</summary>
+    public DateTime LastSeen { get; set; }
+
+    /// <summary>When it ends however active, in UTC.</summary>
+    public DateTime AbsoluteExpiry { get; set; }
+
+    /// <summary>The client's address when last seen.</summary>
+    public string? Ip { get; set; }
+
+    /// <summary>The browser's user agent, shortened.</summary>
+    public string? UserAgent { get; set; }
+
+    /// <summary>The authentication ticket, serialized and protected with Data Protection.</summary>
+    public string Ticket { get; set; } = string.Empty;
+}
+
+/// <summary>The kinds of identity provider.</summary>
+public enum IdentityProviderKind
+{
+    /// <summary>OpenID Connect (AU3).</summary>
+    Oidc,
+    /// <summary>SAML 2.0 (AU6): Department and Enterprise.</summary>
+    Saml,
+    /// <summary>GitHub's OAuth 2 sign-in, with github.com or GitHub Enterprise Server (AU7).</summary>
+    GitHub
+}
+
+/// <summary>Whose OpenID Connect provider it is, for that provider's own rules (AU7).</summary>
+public enum IdentityProviderVendor
+{
+    /// <summary>Any provider (Pocket ID, FusionAuth, Keycloak…).</summary>
+    Generic,
+    /// <summary>Google: the Workspace domain (<c>hd</c>) checks the allowed domains and is the group mappings match.</summary>
+    Google,
+    /// <summary>Microsoft Entra ID: the user is the tenant's object id (<c>oid</c>), tenants are checked, and groups past Entra's limit are read from Graph.</summary>
+    Entra
+}
+
+/// <summary>
+/// An identity provider people sign in to the Studio with (Authentication plan, AU3). Set up per
+/// instance in Settings › Sign-in. Each enabled one is an authentication scheme, with its callback
+/// at <c>/api/auth/sso/{Slug}/callback</c>.
+/// </summary>
+[DbTable("gears_identity_providers")]
+public class IdentityProvider : RecordBase, IGearsRecord
+{
+    /// <summary>The name on the sign-in button.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The provider's part of its addresses: lower-case letters, digits and hyphens.</summary>
+    [DbIndex(Unique = true)]
+    public string Slug { get; set; } = string.Empty;
+
+    /// <summary>What it speaks.</summary>
+    public IdentityProviderKind Kind { get; set; }
+
+    /// <summary>Whose OpenID Connect provider it is (AU7); found from the issuer unless set.</summary>
+    public IdentityProviderVendor Vendor { get; set; }
+
+    /// <summary>
+    /// Entra (AU7): the tenant ids that may sign in, separated by spaces; needed with a multi-tenant
+    /// issuer (<c>organizations</c> or <c>common</c>).
+    /// </summary>
+    public string? AllowedTenants { get; set; }
+
+    /// <summary>Whether people can sign in with it.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// The issuer, whose <c>/.well-known/openid-configuration</c> describes the provider; for SAML,
+    /// the provider's entity id.
+    /// </summary>
+    public string Issuer { get; set; } = string.Empty;
+
+    /// <summary>The client id Gears is registered under; for SAML, Gears' own entity id at the provider.</summary>
+    public string ClientId { get; set; } = string.Empty;
+
+    /// <summary>The client secret, protected (see <c>ISecretProtector</c>).</summary>
+    public string? ClientSecret { get; set; }
+
+    /// <summary>The scopes asked for, separated by spaces.</summary>
+    public string Scopes { get; set; } = "openid profile email";
+
+    /// <summary>The claim holding the email; for SAML, the attribute's name.</summary>
+    public string EmailClaim { get; set; } = "email";
+
+    /// <summary>The claim holding the display name; for SAML, the attribute's name.</summary>
+    public string NameClaim { get; set; } = "name";
+
+    /// <summary>The claim holding the user's groups (for AU4's mappings); for SAML, the attribute's name.</summary>
+    public string GroupsClaim { get; set; } = "groups";
+
+    /// <summary>SAML (AU6): where the provider's metadata was read from, to read it again.</summary>
+    public string? SamlMetadataUrl { get; set; }
+
+    /// <summary>SAML: the provider's single sign-on address (HTTP-Redirect binding).</summary>
+    public string? SamlSsoUrl { get; set; }
+
+    /// <summary>SAML: the provider's single logout address (HTTP-Redirect binding), if it has one.</summary>
+    public string? SamlSloUrl { get; set; }
+
+    /// <summary>SAML: the provider's signing certificates, base64 DER, one a line. Only these are trusted.</summary>
+    public string? SamlCertificates { get; set; }
+
+    /// <summary>
+    /// SAML: Gears' own certificate for this provider (PKCS #12, base64, protected): it signs Gears'
+    /// requests and decrypts encrypted assertions. Made when the provider is added.
+    /// </summary>
+    public string? SamlSpCertificate { get; set; }
+
+    /// <summary>SAML: the attribute that holds the user's immutable id, or empty for the persistent NameID.</summary>
+    public string? SubjectAttribute { get; set; }
+
+    /// <summary>
+    /// SAML: the provider vouches for its users' emails, so they count as verified (SAML has no
+    /// <c>email_verified</c>). Off by default.
+    /// </summary>
+    public bool TrustEmails { get; set; }
+
+    /// <summary>Creates a Gears user at first sign-in (just-in-time), within the license's viewer cap.</summary>
+    public bool JustInTime { get; set; }
+
+    /// <summary>
+    /// Links an existing Gears user with the same email at first sign-in, when the email is
+    /// verified and its domain is allowed. Off by default.
+    /// </summary>
+    public bool LinkByVerifiedEmail { get; set; }
+
+    /// <summary>
+    /// The email domains, separated by spaces or commas, that just-in-time users and linking by
+    /// email accept. Empty for any.
+    /// </summary>
+    public string? AllowedDomains { get; set; }
+
+    /// <summary>
+    /// <c>amr</c> values, separated by spaces or commas, of which a token must carry one (a
+    /// second factor, say). Empty for no requirement.
+    /// </summary>
+    public string? RequiredAmr { get; set; }
+
+    /// <summary>The <c>acr_values</c> to ask for, or empty.</summary>
+    public string? AcrValues { get; set; }
+
+    /// <summary>
+    /// Lets in people the provider created (just in time) whose groups match none of its mappings.
+    /// Off by default: once a provider has mappings, they decide who gets in (AU4).
+    /// </summary>
+    public bool AllowUnmapped { get; set; }
+
+    /// <summary>
+    /// Signing out of Gears goes on to the provider's sign-out page (its <c>end_session_endpoint</c>),
+    /// so its session ends too (AU5).
+    /// </summary>
+    public bool SignOutAtProvider { get; set; }
+
+    /// <summary>When the settings last changed, in UTC.</summary>
+    public DateTime Updated { get; set; }
+
+    /// <summary>
+    /// The SHA-256 of the bearer token the provider provisions with over SCIM (AU9), or
+    /// <see langword="null"/> when it doesn't. The token itself is shown once, when made.
+    /// Not indexed: an instance has a handful of providers, and an index on a column added to a
+    /// table older Gears made stops the server starting (creating the database makes indexes
+    /// before <c>UpdateTables</c> adds the column).
+    /// </summary>
+    public string? ScimTokenHash { get; set; }
+
+    /// <summary>When the SCIM token was made, in UTC.</summary>
+    public DateTime? ScimTokenCreated { get; set; }
+
+    /// <summary>When the provider last sent a SCIM request, in UTC (updated at most every few minutes).</summary>
+    public DateTime? ScimLastUsed { get; set; }
+}
+
+/// <summary>
+/// A group an identity provider sent over SCIM (AU9). It gives nothing by itself: the provider's
+/// group mappings match its name or id, as they match a groups claim at sign-in.
+/// </summary>
+[DbTable("gears_scim_groups")]
+public class ScimGroup : RecordBase, IGearsRecord
+{
+    /// <summary>The <see cref="IdentityProvider"/>'s id.</summary>
+    [DbIndex]
+    public string Provider { get; set; } = string.Empty;
+
+    /// <summary>The group's name at the provider (<c>displayName</c>).</summary>
+    public string DisplayName { get; set; } = string.Empty;
+
+    /// <summary>The provider's own id for the group (<c>externalId</c>), if it sent one.</summary>
+    public string? ExternalId { get; set; }
+}
+
+/// <summary>A user in a <see cref="ScimGroup"/>.</summary>
+[DbTable("gears_scim_group_members")]
+public class ScimGroupMember : RecordBase, IGearsRecord
+{
+    /// <summary>The <see cref="ScimGroup"/>.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key ScimGroupId { get; set; } = Key.NewKey();
+
+    /// <summary>The user.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key UserId { get; set; } = Key.NewKey();
+}
+
+/// <summary>What happened in a <see cref="SignInEvent"/>.</summary>
+public enum SignInOutcome
+{
+    /// <summary>Signed in.</summary>
+    Success,
+    /// <summary>The password was wrong.</summary>
+    WrongPassword,
+    /// <summary>No user has the email.</summary>
+    UnknownEmail,
+    /// <summary>The user is disabled.</summary>
+    Disabled,
+    /// <summary>The user has no password.</summary>
+    NoPassword,
+    /// <summary>Refused, after too many failures, without checking the password.</summary>
+    LockedOut,
+    /// <summary>Signed out.</summary>
+    SignedOut,
+    /// <summary>The password was set from the server (<c>reset-admin</c>) or by the recovery link.</summary>
+    PasswordReset,
+    /// <summary>Sessions were ended: by the user, an admin, a password change, or disabling the user.</summary>
+    SessionsEnded,
+    /// <summary>The identity provider's answer failed a check (signature, issuer, audience, expiry, nonce, state); the event's detail says which.</summary>
+    SsoFailed,
+    /// <summary>No Gears user is linked to the identity provider's account, and none could be created or matched.</summary>
+    NotLinked,
+    /// <summary>The identity provider's email belongs to another Gears user.</summary>
+    EmailTaken,
+    /// <summary>The identity provider sent no email.</summary>
+    NoEmail,
+    /// <summary>The email isn't verified, and linking by email or the allowed domains need it to be.</summary>
+    EmailNotVerified,
+    /// <summary>The email's domain isn't one the identity provider allows.</summary>
+    DomainNotAllowed,
+    /// <summary>The license has no room for a new user.</summary>
+    NoRoom,
+    /// <summary>The identity provider didn't say the user used a second factor the provider requires (<c>amr</c>).</summary>
+    MfaRequired,
+    /// <summary>Only break-glass admins may sign in with a password.</summary>
+    PasswordNotAllowed,
+    /// <summary>The account is linked to a different Gears user.</summary>
+    AlreadyLinked,
+    /// <summary>An identity provider's account was linked to the user.</summary>
+    Linked,
+    /// <summary>An identity provider's account was unlinked from the user.</summary>
+    Unlinked,
+    /// <summary>The user's groups match none of the provider's mappings, and the provider lets in only people who match one.</summary>
+    NoMapping,
+    /// <summary>The identity provider ended the session: its back- or front-channel logout (AU5).</summary>
+    SignedOutByProvider,
+    /// <summary><c>gears login</c> got an access token, approved in the browser or with a device code (AU8).</summary>
+    CliSignedIn,
+    /// <summary>An identity provider created, changed or turned on a user over SCIM (AU9).</summary>
+    Provisioned,
+    /// <summary>An identity provider turned a user off, or removed them, over SCIM (AU9).</summary>
+    Deprovisioned,
+    /// <summary>The password was right, but the second factor's code wasn't (AU10).</summary>
+    WrongCode,
+    /// <summary>A second factor was set up, turned off, reset by an admin, or given new recovery codes (AU10).</summary>
+    SecondFactorChanged
+}
+
+/// <summary>A sign-in, a failed one, or a sign-out, kept for <c>SignInLog.Retention</c>.</summary>
+[DbTable("gears_sign_in_events")]
+public class SignInEvent : RecordBase, IGearsRecord
+{
+    /// <summary>When, in UTC.</summary>
+    [DbIndex]
+    public DateTime At { get; set; }
+
+    /// <summary>The user's id, or empty when no user matched.</summary>
+    public string UserId { get; set; } = string.Empty;
+
+    /// <summary>The email given (or the user's), lower-case.</summary>
+    public string Email { get; set; } = string.Empty;
+
+    /// <summary>How: <c>password</c>, <c>setup</c>, <c>recovery</c>, <c>server</c> or <c>sso</c>.</summary>
+    public string Method { get; set; } = string.Empty;
+
+    /// <summary>The <see cref="IdentityProvider"/>'s id, for a sign-in through one.</summary>
+    public string? Provider { get; set; }
+
+    /// <summary>What happened.</summary>
+    public SignInOutcome Outcome { get; set; }
+
+    /// <summary>More about a failure, such as which check an identity provider's token failed.</summary>
+    public string? Detail { get; set; }
+
+    /// <summary>The client's IP address, as Gears saw it (through trusted proxies).</summary>
+    public string? Ip { get; set; }
+
+    /// <summary>The browser's user agent, shortened.</summary>
+    public string? UserAgent { get; set; }
 }
 
 /// <summary>A role on one project. Ordered from least to most access.</summary>
@@ -120,11 +533,19 @@ public class ProjectMember : RecordBase, IGearsRecord
 
     /// <summary>The role.</summary>
     public ProjectRole Role { get; set; }
+
+    /// <summary>
+    /// Before AU12, the <see cref="IdentityProvider"/> whose mapping made the membership (AU4).
+    /// Providers now give roles through server groups, so <c>GroupMigration</c> moves these into
+    /// groups; a membership in memory with <c>group:{id}</c> here is one a group gives.
+    /// </summary>
+    public string? Source { get; set; }
 }
 
 /// <summary>
-/// A User Group (File-Storage-Plan S6a): a named set of a project's members in one environment,
-/// given access to pages, models and (later) file categories. Each environment has its own.
+/// A User Group of one environment of one project, as File-Storage-Plan S6a had them. Since
+/// Authentication plan AU12 groups are the server's (<see cref="ServerGroup"/>); these are only
+/// read by <c>GroupMigration</c>, which converts them at start and then removes them.
 /// </summary>
 [DbTable("gears_groups")]
 public class GearsGroup : RecordBase, IGearsRecord
@@ -147,7 +568,7 @@ public class GearsGroup : RecordBase, IGearsRecord
     public string? Description { get; set; }
 }
 
-/// <summary>A member of a <see cref="GearsGroup"/>: a user on the group's project.</summary>
+/// <summary>A member of a <see cref="GearsGroup"/>: only read by <c>GroupMigration</c> (AU12).</summary>
 [DbTable("gears_group_members")]
 public class GearsGroupMember : RecordBase, IGearsRecord
 {
@@ -158,6 +579,146 @@ public class GearsGroupMember : RecordBase, IGearsRecord
     /// <summary>The user.</summary>
     [DbIndex(GroupId = 1, Unique = true)]
     public Key UserId { get; set; } = Key.NewKey();
+
+    /// <summary>The <see cref="IdentityProvider"/> whose group mapping made it (AU4), or <see langword="null"/> when made by hand.</summary>
+    public string? Source { get; set; }
+}
+
+/// <summary>
+/// A group of users on the server (Authentication plan, AU12): managed by admins, filled by hand
+/// or by identity providers' mappings. Projects give groups roles (<see cref="ProjectGroupRole"/>),
+/// and each environment maps the group names its pages, models and files use to groups
+/// (<see cref="EnvironmentGroupMap"/>); a name with no map is the group of that name.
+/// </summary>
+[DbTable("gears_server_groups")]
+public class ServerGroup : RecordBase, IGearsRecord
+{
+    /// <summary>Its name, unique on the server (case aside): Finance.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>What it's for.</summary>
+    public string? Description { get; set; }
+}
+
+/// <summary>A user in a <see cref="ServerGroup"/>.</summary>
+[DbTable("gears_server_group_members")]
+public class ServerGroupMember : RecordBase, IGearsRecord
+{
+    /// <summary>The group.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key GroupId { get; set; } = Key.NewKey();
+
+    /// <summary>The user.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key UserId { get; set; } = Key.NewKey();
+
+    /// <summary>
+    /// The <see cref="IdentityProvider"/> whose mapping put them there, which keeps it in step at
+    /// each sign-in; <see langword="null"/> when added by hand, which no provider touches.
+    /// </summary>
+    public string? Source { get; set; }
+}
+
+/// <summary>A role a <see cref="ServerGroup"/>'s members have on a project (AU12).</summary>
+[DbTable("gears_project_groups")]
+public class ProjectGroupRole : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The group.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key GroupId { get; set; } = Key.NewKey();
+
+    /// <summary>The role.</summary>
+    public ProjectRole Role { get; set; }
+}
+
+/// <summary>
+/// One environment's app, given to someone who isn't on the project (AU11): a user, or a server
+/// group's members. They open the app as Viewers, and nothing of the project in the Studio.
+/// </summary>
+[DbTable("gears_app_grants")]
+public class AppGrant : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    [DbIndex]
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The user given it (their key as text), or <see langword="null"/> for a group.</summary>
+    public string? UserId { get; set; }
+
+    /// <summary>The server group whose members are given it (its key as text), or <see langword="null"/> for a user.</summary>
+    public string? GroupId { get; set; }
+}
+
+/// <summary>
+/// A group name an environment's pages, models and files use, mapped to a <see cref="ServerGroup"/>
+/// (AU12). A name can map to several groups; one with no map is the group of the same name.
+/// </summary>
+[DbTable("gears_environment_groups")]
+public class EnvironmentGroupMap : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    [DbIndex(GroupId = 1)]
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    [DbIndex(GroupId = 1)]
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The name the project uses: Finance.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The server group it stands for here.</summary>
+    public Key GroupId { get; set; } = Key.NewKey();
+}
+
+/// <summary>What a <see cref="GroupMapping"/> gives.</summary>
+public enum GroupMappingTarget
+{
+    /// <summary>Instance admin.</summary>
+    Admin,
+    /// <summary>A role on a project: before AU12, converted by <c>GroupMigration</c> into a server group with that role.</summary>
+    ProjectRole,
+    /// <summary>A User Group of one environment: before AU12, converted by <c>GroupMigration</c>.</summary>
+    UserGroup,
+    /// <summary>Membership of a <see cref="ServerGroup"/> (AU12).</summary>
+    Group
+}
+
+/// <summary>
+/// A row of an identity provider's mapping table (Authentication plan, AU4): people whose groups
+/// claim holds <see cref="Group"/> get the target, kept in step at each sign-in.
+/// </summary>
+[DbTable("gears_group_mappings")]
+public class GroupMapping : RecordBase, IGearsRecord
+{
+    /// <summary>The <see cref="IdentityProvider"/>'s id.</summary>
+    [DbIndex]
+    public string Provider { get; set; } = string.Empty;
+
+    /// <summary>The group's value in the claim, matched exactly (case too): an id where the provider has ids.</summary>
+    public string Group { get; set; } = string.Empty;
+
+    /// <summary>What it gives.</summary>
+    public GroupMappingTarget Target { get; set; }
+
+    /// <summary>The project, for a role or a User Group.</summary>
+    public string? ProjectId { get; set; }
+
+    /// <summary>The role, for <see cref="GroupMappingTarget.ProjectRole"/>; otherwise unused.</summary>
+    public ProjectRole Role { get; set; }
+
+    /// <summary>The <see cref="GearsGroup"/>, for <see cref="GroupMappingTarget.UserGroup"/>.</summary>
+    public string? UserGroupId { get; set; }
+
+    /// <summary>The <see cref="ServerGroup"/>, for <see cref="GroupMappingTarget.Group"/>.</summary>
+    public string? GroupId { get; set; }
 }
 
 /// <summary>A Gears project: one model library, its repository and environments.</summary>

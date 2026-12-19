@@ -465,8 +465,8 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       // Its property's storage (the Form tab), else App files.
       const storage = typeof component.props?.storage === 'string' && component.props.storage ? component.props.storage : null
       // Classified at upload (Fixed or Ask): with its type and fields.
-      const stored = await api.uploadFile(data.projectId, data.environment, file, [field], storage, undefined, answer)
       const form = formOf.get(component.id)
+      const stored = await api.uploadFile(data.projectId, data.environment, file, [field], storage, undefined, answer, null, undefined, form ? submitting(form) : null)
       if (form) {
         if (!unsaved.has(form.id)) unsaved.set(form.id, new Set())
         unsaved.get(form.id)!.add(stored.id)
@@ -518,6 +518,16 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
   const forms = reactive<Record<string, FormState>>({})
   for (const form of byId.values())
     if (form.type === 'form') forms[form.id] = { mode: 'create', record: null, start: '{}', loading: false, saving: false, error: null }
+
+  /**
+   * A form people who only view may submit (AU11): where it is, for the server to check it, as
+   * `page=…&component=…` (`module=…` in a module); null when it isn't such a form.
+   */
+  function submitting(form: PageComponent): string | null {
+    if (form.props?.viewersCanSubmit !== true || (typeof form.props?.mode === 'string' && form.props.mode !== 'create')) return null
+    const where: Record<string, string> = data.module ? { module: data.module } : { page: page.name }
+    return new URLSearchParams({ ...where, component: form.id }).toString()
+  }
 
   /** An input's field (its own setting, as saved). */
   const fieldOfInput = (input: PageComponent) => (typeof input.props?.field === 'string' && input.props.field ? input.props.field : null)
@@ -771,7 +781,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       const linking = creating && item?.parent ? linkFor(item) : null
       if (creating) {
         saved = await appData.insert(data.projectId, data.environment, model.model.route,
-          Object.fromEntries(changes.map(([name, v]) => [name[0]!.toLowerCase() + name.slice(1), v]))) as Record<string, unknown>
+          Object.fromEntries(changes.map(([name, v]) => [name[0]!.toLowerCase() + name.slice(1), v])), submitting(form)) as Record<string, unknown>
       } else {
         const id = String(fieldOf(state.record, 'Id') ?? '')
         if (!id) throw new Error('There\'s no record loaded to save.')

@@ -5148,6 +5148,29 @@
           "unit": null,
           "optionIcons": false,
           "picker": null
+        },
+        {
+          "key": "viewersCanSubmit",
+          "label": "Viewers can submit",
+          "section": "Interaction",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "People who only view can submit it too: Viewers, people given the app, and anyone signed in on a page open to everyone. They create records with it, setting only its inputs\u0027 fields, and upload into its file inputs (up to 16 MB a file).",
+          "showWhen": {
+            "key": "mode",
+            "values": [
+              "create"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
         }
       ],
       "events": [

@@ -9,7 +9,135 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 
 ## December 2026
 
+### 2026-12-19
+- **Fixes to sign-in.**
+  - A server with a database from before AU9 didn't start: the SCIM token's column was
+    indexed, and creating the database makes indexes before it adds new columns. It isn't
+    indexed now.
+  - A provider refusing the sign-in request before the browser goes there (Pocket ID's pushed
+    authorization requests, for a redirect URI it doesn't know), or a discovery document that
+    can't be read, was an error page. It's now the login page's sign-in failure, with the
+    provider's reason in the sign-in log.
+- **Apps for people who aren't on the project (Authentication plan, AU11; issue #6).** Every
+  edition.
+  - A project's Owners give an environment's app to users or Gears groups (Members › App
+    access). They open it as Viewers, take no seat, and see nothing of the project in the
+    Studio.
+  - An Apps page lists the apps someone can open. People with only apps land there.
+  - A page can be opened by anyone signed in to Gears, view only (the Navigation Builder's "Who
+    can open it"): a shared dashboard, a landing page or a contact form.
+  - A form in Create mode can let people who only view submit it ("Viewers can submit"),
+    uploads into its file inputs included. The server checks the form, its page and its fields.
+- **A second factor for passwords (Authentication plan, AU10).** Every edition.
+  - Anyone with a password can add an authenticator app from Account: a QR code, then a code
+    from the app. Ten recovery codes are shown once.
+  - Signing in with a password then asks for the app's code, or a recovery code. Each code
+    works once, and wrong codes count toward the lockout.
+  - Settings › Sign-in can require it of break-glass admins, who then set it up before
+    anything else.
+  - An admin resets a lost one from Users; `reset-admin` on the server does too.
+- **Provisioning over SCIM (Authentication plan, AU9).** Department and Enterprise.
+  - Identity providers such as Pocket ID and Entra ID send users and groups to
+    `/scim/v2`, each with its own token from Settings › Sign-in.
+  - People are created before their first sign-in, linked by the provider's id for them.
+  - Turning someone off at the provider disables them in Gears. Removing them also unlinks
+    them and revokes their access tokens.
+  - A provider sees only the people linked to it. Its groups count through its group
+    mappings, and decide them once it sends any.
+- **Groups on the server (Authentication plan, AU12).**
+  - Admins make groups and say who's in them, on Administration › Users › Groups. Identity
+    providers' group mappings put people in them.
+  - Projects give groups roles on their Members page. A user's role is the highest of their own
+    and their groups', and seats count the same way.
+  - Pages, models and file categories still name groups. Each environment can map a name to
+    other groups, or to nobody. A name it doesn't map is the group of the same name.
+  - Provider mappings give instance admin or a group, and can make the group.
+  - Per-environment groups and the old project-role mappings convert at start.
+- **`gears login` in the browser, or with a device code (Authentication plan, AU8).**
+  - The CLI opens the Studio's approval page, and gets its token back on a loopback address with
+    PKCE. Signing in there works by any method, SSO included.
+  - On a machine with no browser (`--device`, or when none opens), it shows a code to enter at
+    `/cli/device`. Pasting a token still works (`-t`, `--paste`).
+  - Tokens of people who sign in through an identity provider last 90 days at most, an instance
+    setting on Settings › Sign-in. Older tokens stop at the limit too.
+  - The sign-in log shows each CLI sign-in.
+  - The server tells the CLI where the Studio is (`Gears:StudioUrl`; `npm run dev`'s
+    `http://localhost:5173` in Development).
+
 ### 2026-12-18
+- **Google, Microsoft Entra ID and GitHub sign-in (Authentication plan, AU7).**
+  - Presets for each in Settings › Sign-in.
+  - Google: Workspace domains (`hd`) as groups and for allowed domains.
+  - Entra: people known by object id; multi-tenant providers limited to the tenants listed;
+    groups past Entra's limit read from Microsoft Graph.
+  - GitHub (and GitHub Enterprise Server): OAuth with PKCE, people known by their numeric id,
+    organizations and teams as groups.
+  - At providers anyone can join, just-in-time users need an allowed domain or a mapped group.
+- **Sign-in with SAML 2.0 identity providers (Authentication plan, AU6), for Department and
+  Enterprise.**
+  - Set a provider up from its metadata, and give it Gears' metadata.
+  - Answers must be signed, with SHA-256 or better, by the provider's own certificates. They're
+    checked against signature wrapping, and for audience, issuer, recipient, destination,
+    expiry, the request this browser sent, and replays.
+  - Encrypted assertions are taken. Single logout works both ways when it's on.
+  - Group mappings and just-in-time users work as for OpenID Connect.
+  - New library: ITfoxtec.Identity.Saml2 (BSD 3-Clause). IdentityModel moves to 8.23.0.
+- **Logout with identity providers (Authentication plan, AU5).**
+  - Signing out of Gears can go on to the provider's sign-out page.
+  - The provider's back-channel logout (OpenID Connect Back-Channel Logout 1.0) ends the Gears
+    sessions it names, after the token is checked as strictly as an ID token. Front-channel logout
+    is taken too, as best effort.
+  - The sign-in log shows sessions the provider ended.
+- **Group mappings for identity providers (Authentication plan, AU4).**
+  - A provider's group gives instance admin, a role on a project, or a User Group.
+  - At each sign-in, what the provider gave follows the person's groups. What's given by hand is
+    never touched.
+  - A role the license has no seat for is skipped, and the person signs in as a Viewer.
+  - Once a provider has mappings, it creates only people in a mapped group.
+  - Project › Members and Users show what came from a provider.
+- **Sign-in with OpenID Connect (Authentication plan, AU3).** In every edition.
+  - **Administration › Sign-in** adds identity providers: the issuer (checked against its
+    discovery document), a client id and secret, and the redirect URI to register.
+  - **Each provider can:**
+    - create users at their first sign-in;
+    - link an existing user by a verified email in its allowed domains;
+    - require a second factor (`amr`).
+  - **Account › Sign-in methods** links and unlinks providers.
+  - **The sign-in page** has a button for each provider. Passwords can be kept for break-glass
+    admins only.
+  - **Matching:** by the provider's subject id and issuer, never by email.
+  - **Every check** on a token is enforced, and a refusal is logged with its reason.
+  - **Fixed along the way:** ASP.NET would accept an unsigned ID token from the token endpoint,
+    and Gears now refuses one.
+- **Fixed: the Docker image's package feed.** Projects built in the image couldn't restore the
+  built-in connectors or Ternary.Data.Cosmos, Snowflake and DuckDb ("NU1101 … source(s): gears").
+  - The image and `build/pack-local.ps1` now pack and download from one list,
+    `build/package-feed.txt`.
+  - `build/check-feed.cs` fails the build if a listed package, or a `Ternary.*` package one depends
+    on, is missing from the feed.
+- **Sessions on the server (Authentication plan, AU2).**
+  - The cookie carries only a session id, and the ticket is kept in the database.
+  - Every sign-in starts a new session.
+  - **Account › Sessions:** ends one session, or all the others.
+  - **Users › Sign out everywhere.**
+  - Disabling a user, a password reset, or changing your password ends sessions.
+- **Sign-in (Authentication plan, AU1).** Gears signs people in itself, and the Ternary platform
+  only licenses.
+  - **Fixed:** a new user's temporary password left them on the sign-in page with "Change your
+    temporary password first".
+  - **Removed:** "Sign in with Ternary". A Ternary account only activates the license.
+  - **Setup** has three steps: Instance, Admin (email, name, password), Activate.
+  - **Break-glass admins:**
+    - the first admin is one, and Gears keeps one enabled;
+    - a recovery link appears in the server's log while no admin has a password;
+    - `reset-admin <email>` gives an admin a temporary password from the server.
+  - **Limits:**
+    - a lockout after 10 failed sign-ins for one email from one address;
+    - a rate limit of 30 a minute an address;
+    - 8 hours idle and 7 days absolute session timeouts.
+  - **Proxies:** `Gears:PublicUrl` and `Gears:TrustedProxies`. The cookie is `SameSite=Lax`, and
+    Secure behind an HTTPS public address.
+  - **Sign-in log:** on the Users page, kept 90 days.
 - **Connectors:** a personal OneDrive works against a real account, through the OneDrive
   personal sign-in. (Connectors plan, C9)
 - **PR #8 merged:** C9–C11 and the fixes below reached `main`.

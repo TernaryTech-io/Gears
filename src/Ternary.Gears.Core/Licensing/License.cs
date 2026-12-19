@@ -38,6 +38,23 @@ public sealed record EditionLimits(int MaxProjects, int MaxSeats, int MaxViewers
     public static bool Allows(int limit, int current, int adding = 1) => limit == Unlimited || current + adding <= limit;
 }
 
+/// <summary>
+/// What an edition may use beyond its limits, decided in Gears so the license's contract doesn't
+/// change (Authentication plan, decision 1).
+/// </summary>
+/// <param name="Oidc">Sign-in with OpenID Connect identity providers: every edition.</param>
+/// <param name="Saml">Sign-in with SAML 2.0 identity providers (AU6): Department and Enterprise.</param>
+/// <param name="Scim">Provisioning by identity providers over SCIM 2.0 (AU9, decision 11): Department and Enterprise.</param>
+public sealed record EditionFeatures(bool Oidc, bool Saml, bool Scim)
+{
+    /// <summary>The features of <paramref name="edition"/>.</summary>
+    public static EditionFeatures For(Edition edition)
+    {
+        var paid = edition is Edition.Department or Edition.Enterprise;
+        return new(Oidc: true, Saml: paid, Scim: paid);
+    }
+}
+
 /// <summary>The claims of a verified license token (see the Gears contract in Ternary-Platform-Plan.md).</summary>
 public sealed record LicenseClaims
 {

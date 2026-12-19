@@ -59,21 +59,24 @@ const gearsNav = computed<NavItem[]>(() => [
     icon: 'shield',
     badge: licenseWarning.value ? '!' : undefined,
     children: [
-      ...(session.user?.isAdmin ? [{ label: 'Users', icon: 'users', to: '/users' }, { label: 'Export and import', icon: 'transfer', to: '/export-import' }, { label: 'Package feeds', icon: 'packages', to: '/package-feeds' }, { label: 'Connectors', icon: 'plug', to: '/connectors' }, { label: 'AI', icon: 'sparkles', to: '/ai' }] : []),
+      ...(session.user?.isAdmin ? [{ label: 'Users', icon: 'users', to: '/users' }, { label: 'Sign-in', icon: 'login', to: '/sign-in-settings' }, { label: 'Export and import', icon: 'transfer', to: '/export-import' }, { label: 'Package feeds', icon: 'packages', to: '/package-feeds' }, { label: 'Connectors', icon: 'plug', to: '/connectors' }, { label: 'AI', icon: 'sparkles', to: '/ai' }] : []),
       { label: 'License', icon: 'license', to: '/license', badge: licenseWarning.value ? '!' : undefined }
     ]
   }
 ])
 const account: NavItem[] = [{ label: 'Account', icon: 'user-circle', to: '/account' }]
 // Without a project, Gears' container is the sidebar's top; with one, it goes down to the footer.
-const nav = computed<NavItem[]>(() => projectNav.value.length ? projectNav.value : gearsNav.value)
-const footerNav = computed<NavItem[]>(() => projectNav.value.length ? [...gearsNav.value, ...account] : account)
+// Someone given apps but on no project (AU11): their apps, and Account.
+const appsNav: NavItem[] = [{ label: 'Apps', icon: 'apps', to: '/apps' }]
+const nav = computed<NavItem[]>(() => session.studio === false ? appsNav : projectNav.value.length ? projectNav.value : gearsNav.value)
+const footerNav = computed<NavItem[]>(() => session.studio !== false && projectNav.value.length ? [...gearsNav.value, ...account] : account)
 
 const searchGroups = computed<CommandGroup[]>(() => [
   {
     id: 'pages',
     label: 'Go to',
-    items: [allProjects, ...projectNav.value, ...gearsNav.value, ...account].flatMap(item => [item, ...(item.children ?? [])])
+    items: (session.studio === false ? [...appsNav, ...account] : [allProjects, ...projectNav.value, ...gearsNav.value, ...account])
+      .flatMap(item => [item, ...(item.children ?? [])])
       .filter(item => item.to).map(item => ({ label: item.label, icon: item.icon, to: item.to }))
   },
   {
@@ -97,7 +100,7 @@ async function logout() {
 
 <template>
     <RouterView v-if="bare" />
-    <TShell v-else :nav="nav" :footer-nav="footerNav" brand="Gears" tagline="Studio" logo="/gears-logo.png" brand-to="/projects"
+    <TShell v-else :nav="nav" :footer-nav="footerNav" brand="Gears" tagline="Studio" logo="/gears-logo.png" :brand-to="session.studio === false ? '/apps' : '/projects'"
       storage-key="gears-studio" :fold="pageBuilderOpen" :class="{ 'studio-in-project': projectNav.length }" data-t-density="compact">
       <template #sidebar-footer="{ folded }">
         <div v-if="session.user" :class="['d-flex align-items-center gap-2 px-3 pt-2', { 'flex-column': folded }]">

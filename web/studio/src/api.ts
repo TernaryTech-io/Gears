@@ -17,7 +17,110 @@ export interface User {
   hasPassword: boolean
   externalLogins: string[]
   seat: SeatKind
+  /** Always signs in with a password, whatever else is set up; Gears keeps one enabled. */
+  breakGlass: boolean
+  lastSignIn: string | null
+  /** The identity provider whose group mapping made them admin, or null when given by hand. */
+  adminSource?: string | null
+  /** The identity provider that turned them off over SCIM (and can turn them on), or null when off by hand. */
+  disabledBy?: string | null
+  /** Signs in with a password and an authenticator's code (AU10). */
+  secondFactor?: boolean
+  /** A break-glass admin this instance requires a second factor of, without one: they set it up before anything else. */
+  mustSetUpSecondFactor?: boolean
 }
+
+/** The right password for an account with a second factor: send its code with `challenge` (AU10). */
+export interface SecondFactorChallenge { secondFactor: true; challenge: string }
+/** Your second factor (AU10): `canUse` when you have a password; `required` when you're a break-glass admin and this instance requires one. */
+export interface SecondFactorStatus { enabled: boolean; enabledAt: string | null; recoveryCodesLeft: number; required: boolean; canUse: boolean }
+/** A new authenticator's secret, and the otpauth:// address its QR code holds. */
+export interface SecondFactorSetup { secret: string; uri: string }
+
+export type SignInOutcome = 'Success' | 'WrongPassword' | 'UnknownEmail' | 'Disabled' | 'NoPassword' | 'LockedOut' | 'SignedOut' | 'PasswordReset' | 'SessionsEnded'
+  | 'SsoFailed' | 'NotLinked' | 'EmailTaken' | 'NoEmail' | 'EmailNotVerified' | 'DomainNotAllowed' | 'NoRoom' | 'MfaRequired' | 'PasswordNotAllowed'
+  | 'AlreadyLinked' | 'Linked' | 'Unlinked' | 'NoMapping' | 'SignedOutByProvider' | 'CliSignedIn' | 'Provisioned' | 'Deprovisioned'
+  | 'WrongCode' | 'SecondFactorChanged'
+/** A signed-in browser session; `current` is this one; `provider` names the identity provider of an SSO sign-in. */
+export interface Session {
+  id: string; created: string; lastSeen: string; absoluteExpiry: string; method: string; ip: string | null; userAgent: string | null; current: boolean
+  provider: string | null
+}
+/** An entry of the sign-in log. */
+export interface SignInEvent {
+  at: string; userId: string | null; email: string; method: string; outcome: SignInOutcome; ip: string | null; userAgent: string | null
+  provider: string | null; detail: string | null
+}
+/** An identity provider's sign-in button. */
+export interface ProviderButton { slug: string; name: string }
+/** What the sign-in page offers. */
+export interface SignInChoices { providers: ProviderButton[]; passwordsForBreakGlassOnly: boolean }
+/** One of your links to an identity provider. */
+export interface LinkedLogin { providerId: string; name: string; slug: string | null; enabled: boolean; linked: string }
+/** Your ways to sign in. */
+export interface SignInMethods { hasPassword: boolean; breakGlass: boolean; links: LinkedLogin[]; available: ProviderButton[] }
+/** An identity provider as Settings › Sign-in shows it (never its secret). */
+export type IdentityProviderKind = 'Oidc' | 'Saml' | 'GitHub'
+/** Whose OpenID Connect provider it is: Google and Entra get their own handling (AU7). */
+export type IdentityProviderVendor = 'Generic' | 'Google' | 'Entra'
+/** A certificate, as Settings › Sign-in describes it. */
+export interface SamlCertificate { subject: string; notAfter: string; thumbprint: string }
+/** A SAML provider's own settings, and what to register at it. */
+export interface SamlProvider {
+  metadataUrl: string | null; ssoUrl: string | null; sloUrl: string | null; certificates: string; certificateDetails: SamlCertificate[]
+  subjectAttribute: string | null; trustEmails: boolean; metadataUri: string; singleLogoutUri: string; defaultEntityId: string
+}
+/** What a provider's SAML metadata says. */
+export interface SamlMetadata {
+  ok: boolean; entityId: string | null; ssoUrl: string | null; sloUrl: string | null; certificates: string; certificateDetails: SamlCertificate[]
+  wantsSignedRequests: boolean; problems: string[]
+}
+/**
+ * Provisioning over SCIM (AU9): whether the provider has a token, when it was made and last used,
+ * the address to give the provider, and whether the edition has SCIM.
+ */
+export interface ScimProvider { on: boolean; created: string | null; lastUsed: string | null; url: string; allowed: boolean }
+export interface IdentityProvider {
+  id: string; name: string; slug: string; kind: IdentityProviderKind; enabled: boolean; issuer: string; clientId: string; hasSecret: boolean
+  scopes: string; emailClaim: string; nameClaim: string; groupsClaim: string; justInTime: boolean; linkByVerifiedEmail: boolean
+  allowedDomains: string | null; requiredAmr: string | null; acrValues: string | null; allowUnmapped: boolean; signOutAtProvider: boolean
+  redirectUri: string; postLogoutRedirectUri: string; backChannelLogoutUri: string; frontChannelLogoutUri: string
+  links: number; mappings: number; updated: string
+  /** Whether the license's edition includes its kind (SAML: Department and Enterprise). */
+  included: boolean
+  saml: SamlProvider | null
+  vendor: IdentityProviderVendor
+  /** Entra, multi-tenant: the tenant ids that may sign in. */
+  allowedTenants: string | null
+  scim: ScimProvider
+}
+/** What a provider's group gives: instance admin, or a place in a Gears group. (ProjectRole and UserGroup are from before AU12.) */
+export type GroupMappingTarget = 'Admin' | 'Group' | 'ProjectRole' | 'UserGroup'
+/** A row of a provider's mapping table; the names are null when what it points at is gone. */
+export interface GroupMapping {
+  id: string; group: string; target: GroupMappingTarget; groupId: string | null; groupName: string | null
+}
+export interface GroupMappingInput { group: string; target: GroupMappingTarget; groupId?: string | null }
+/** What Settings › Sign-in sends; an empty secret keeps the saved one. */
+export interface IdentityProviderInput {
+  name: string; slug: string; enabled: boolean; issuer: string; clientId: string; clientSecret: string | null
+  scopes: string | null; emailClaim: string | null; nameClaim: string | null; groupsClaim: string | null; justInTime: boolean; linkByVerifiedEmail: boolean
+  allowedDomains: string | null; requiredAmr: string | null; acrValues: string | null; allowUnmapped: boolean; signOutAtProvider: boolean
+  kind?: IdentityProviderKind
+  samlMetadataUrl?: string | null; samlSsoUrl?: string | null; samlSloUrl?: string | null; samlCertificates?: string | null
+  subjectAttribute?: string | null; trustEmails?: boolean
+  vendor?: IdentityProviderVendor | null; allowedTenants?: string | null
+}
+/** What an issuer's discovery document says. */
+export interface Discovery {
+  ok: boolean; issuer: string | null; issuerMatches: boolean; authorizationEndpoint: string | null; tokenEndpoint: string | null
+  userInfoEndpoint: string | null; endSessionEndpoint: string | null; keys: number; algorithms: string[]; responseModes: string[]
+  pkce: boolean; backChannelLogout: boolean; frontChannelLogout: boolean; problems: string[]
+}
+/** The instance's sign-in settings. */
+export interface SignInSettings { passwordsForBreakGlassOnly: boolean; redirectBase: string; ssoTokenDays: number; requireSecondFactorForBreakGlass: boolean }
+/** What gears login --device is waiting for (AU8). */
+export interface CliDeviceRequest { name: string; userCode: string }
 
 export interface Project {
   id: string
@@ -30,9 +133,30 @@ export interface Project {
   created: string
 }
 
-export interface Member { userId: string; email: string; name: string; role: ProjectRole }
-/** A User Group in an environment: its name, what it's for, and its members' user ids. */
-export interface GroupView { id: string; name: string; description: string | null; members: string[] }
+/** A group that puts someone on a project, with the role it gives. */
+export interface MemberVia { groupId: string; name: string; role: ProjectRole }
+/**
+ * A project member: `role` is the highest they have, `direct` the one given them by hand (null
+ * when they're on it only through groups), `via` the groups that give them one.
+ */
+export interface Member { userId: string; email: string; name: string; role: ProjectRole; direct?: ProjectRole | null; via?: MemberVia[] | null }
+/** Someone in a server group; `source` is the identity provider that put them there, or null when put there by hand. */
+export interface GroupMember { userId: string; source: string | null }
+/** A server group (Administration › Users › Groups): its members, and its roles on projects. */
+export interface GroupView {
+  id: string; name: string; description: string | null; members: GroupMember[]
+  projects: { projectId: string; name: string; role: ProjectRole }[]
+}
+/** A server group, by id and name. */
+export interface GroupRef { id: string; name: string }
+/** A group's role on a project, with how many are in it. */
+export interface GroupRole { groupId: string; name: string; role: ProjectRole; members: number }
+/**
+ * A group name in an environment: `mapped` when the environment says which groups it is,
+ * else it's the server group of the same name. `used` when the project's pages, models or file
+ * categories name it. `members` are user ids.
+ */
+export interface EnvironmentGroup { name: string; mapped: boolean; groups: GroupRef[]; members: string[]; used: boolean }
 
 /** What a User Group may do with a model's records (.gears/model-access.json). */
 export interface ModelGrant { create: boolean; read: boolean; update: boolean; delete: boolean }
@@ -1065,6 +1189,8 @@ export interface AppTheme {
 export interface AppMenuItem { name: string; children: AppMenuItem[] }
 export interface AppNavigation {
   menu: AppMenuItem[]; hidden: string[]; access: Record<string, string[]>; files?: AppFilesPage | null
+  /** Pages anyone signed in to Gears can open, to view (AU11): a shared dashboard, a landing page, a contact form. */
+  signedIn?: string[]
   /** Each page's header is a breadcrumb trail by its place in the menu, ending in its title. */
   breadcrumbs?: boolean
 }
@@ -1203,7 +1329,22 @@ export interface Runtime {
   groups?: string[] | null
   /** The built-in Files page, when the app has one and the caller may open it; `api` is the app's routes under its address (`api/{interface}`). */
   files?: { title: string; icon: string; api: string } | null
+  /** The project's name. */
+  project?: string | null
+  /** The environments whose apps the caller can open, to switch between (AU11: someone given apps, only theirs). */
+  environments?: RuntimeEnvironment[] | null
+  /** How the caller, who isn't on the project, opens the app (AU11); null for a member. */
+  audience?: AppAudience | null
 }
+
+/** An environment whose app the caller can open. */
+export interface RuntimeEnvironment { slug: EnvironmentSlug; name: string }
+/** How someone who isn't on a project opens its app (AU11): given it, or only signed in (the pages open to everyone). */
+export type AppAudience = 'Granted' | 'SignedIn'
+/** An app someone can open (AU11): `member` when they're on the project too. */
+export interface AppListItem { projectId: string; name: string; description: string | null; member: boolean; environments: RuntimeEnvironment[] }
+/** An environment's app given to a user or a server group (AU11). */
+export interface AppGrant { id: string; environment: EnvironmentSlug; userId: string | null; groupId: string | null; name: string; email: string | null; members: number }
 
 // Data components (see PageDataService.cs): the page's data items, what a component reads of one, and its rows.
 /**
@@ -1478,7 +1619,8 @@ export function appStubOf(projectId: string): Promise<string> {
  * A call to an environment's app through the Gears proxy (/apps/{environment}/{stub}/…). Its
  * errors are Gears problems (no access, not running) or the app's own `{ detail }`.
  */
-async function appRequest<T>(projectId: string, environment: EnvironmentSlug, path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+async function appRequest<T>(projectId: string, environment: EnvironmentSlug, path: string, method = 'GET', body?: unknown, signal?: AbortSignal,
+  extra?: Record<string, string>): Promise<T> {
   const address = await appAddress(projectId, environment)
   // A file's content (a Blob) or a form goes as it is; anything else as JSON.
   const raw = body instanceof Blob || body instanceof FormData
@@ -1486,7 +1628,7 @@ async function appRequest<T>(projectId: string, environment: EnvironmentSlug, pa
     method,
     signal,
     credentials: 'same-origin',
-    headers: body === undefined || raw ? {} : { 'Content-Type': 'application/json' },
+    headers: { ...(body === undefined || raw ? {} : { 'Content-Type': 'application/json' }), ...extra },
     body: body === undefined ? undefined : raw ? body as BodyInit : JSON.stringify(body)
   })
   if (response.status === 204) return undefined as T
@@ -1575,8 +1717,9 @@ export const appData = {
     appRequest<AppRecord>(projectId, environment, `${route}/${id}`),
   fetchMany: (projectId: string, environment: EnvironmentSlug, route: string, ids: string[]) =>
     ids.length ? appRequest<AppRecord[]>(projectId, environment, `${route}?${ids.map(i => `id=${encodeURIComponent(i)}`).join('&')}`) : Promise.resolve([]),
-  insert: (projectId: string, environment: EnvironmentSlug, route: string, record: Record<string, unknown>) =>
-    appRequest<AppRecord>(projectId, environment, route, 'POST', record),
+  /** Creates a record; `form` names a form people who only view may submit (AU11), as `page=…&component=…`. */
+  insert: (projectId: string, environment: EnvironmentSlug, route: string, record: Record<string, unknown>, form?: string | null) =>
+    appRequest<AppRecord>(projectId, environment, route, 'POST', record, undefined, form ? { 'X-Gears-Form': form } : undefined),
   update: (projectId: string, environment: EnvironmentSlug, route: string, id: string, record: Record<string, unknown>) =>
     appRequest<AppRecord>(projectId, environment, `${route}/${id}`, 'PUT', record),
   /** Inserts several records at once. */
@@ -1611,16 +1754,24 @@ function onSource(dataSource?: string) {
 }
 
 export const api = {
-  setupState: () => request<{ complete: boolean; mode: 'Platform' | 'Dev' }>('GET', '/setup'),
-  startActivation: (setupCode: string, instanceName: string) => request<Device>('POST', '/setup/activate', { setupCode, instanceName }),
+  setupState: () => request<{ complete: boolean; mode: 'Platform' | 'Dev'; recovery: boolean }>('GET', '/setup'),
+  startActivation: (body: { setupCode: string; instanceName: string; email: string; name: string; password: string }) =>
+    request<Device>('POST', '/setup/activate', body),
   completeActivation: (setupCode: string, deviceCode: string) => request<Poll>('POST', '/setup/activate/complete', { setupCode, deviceCode }),
   offlineSetup: (body: { setupCode: string; license: string; instanceName: string; email: string; name: string; password: string }) =>
     request<User>('POST', '/setup/offline', body),
 
-  login: (email: string, password: string) => request<User>('POST', '/auth/login', { email, password }),
-  startTernarySignIn: () => request<Device>('POST', '/auth/ternary/start'),
-  completeTernarySignIn: (deviceCode: string) => request<Poll>('POST', '/auth/ternary/complete', { deviceCode }),
-  logout: () => request<void>('POST', '/auth/logout'),
+  /** A user, or with a second factor a challenge for its code. */
+  login: (email: string, password: string) => request<User | SecondFactorChallenge>('POST', '/auth/login', { email, password }),
+  loginWithCode: (challenge: string, code: string) => request<User>('POST', '/auth/login/second-factor', { challenge, code }),
+  secondFactor: () => request<SecondFactorStatus>('GET', '/auth/second-factor'),
+  startSecondFactor: () => request<SecondFactorSetup>('POST', '/auth/second-factor/start'),
+  confirmSecondFactor: (code: string) => request<{ recoveryCodes: string[] }>('POST', '/auth/second-factor/confirm', { code }),
+  renewRecoveryCodes: (code: string) => request<{ recoveryCodes: string[] }>('POST', '/auth/second-factor/recovery-codes', { code }),
+  disableSecondFactor: (password: string) => request<SecondFactorStatus>('POST', '/auth/second-factor/disable', { password }),
+  recover: (body: { recoveryCode: string; email: string; password: string }) => request<User>('POST', '/setup/recover', body),
+  /** Signs out; through an identity provider set to sign out there too, `redirect` is its sign-out page. */
+  logout: () => request<{ redirect: string } | undefined>('POST', '/auth/logout'),
   me: () => request<User>('GET', '/auth/me'),
   changePassword: (currentPassword: string | null, newPassword: string) => request<void>('POST', '/auth/password', { currentPassword, newPassword }),
   updateMe: (name: string) => request<User>('PATCH', '/auth/me', { name }),
@@ -1628,8 +1779,60 @@ export const api = {
   users: () => request<User[]>('GET', '/users'),
   directory: () => request<DirectoryUser[]>('GET', '/users/directory'),
   createUser: (body: { email: string; name: string; password: string | null; isAdmin: boolean }) => request<User>('POST', '/users', body),
-  updateUser: (id: string, body: { name?: string; isAdmin?: boolean; disabled?: boolean }) => request<User>('PATCH', `/users/${id}`, body),
+  updateUser: (id: string, body: { name?: string; isAdmin?: boolean; disabled?: boolean; breakGlass?: boolean }) => request<User>('PATCH', `/users/${id}`, body),
+  sessions: () => request<Session[]>('GET', '/auth/sessions'),
+  endSession: (id: string) => request<void>('DELETE', `/auth/sessions/${id}`),
+  endOtherSessions: () => request<{ ended: number }>('POST', '/auth/sessions/end-others'),
+  userSessions: (userId: string) => request<Session[]>('GET', `/users/${userId}/sessions`),
+  endUserSessions: (userId: string) => request<{ ended: number }>('DELETE', `/users/${userId}/sessions`),
+  signIns: (userId?: string) => request<SignInEvent[]>('GET', `/users/sign-ins${userId ? `?user=${encodeURIComponent(userId)}` : ''}`),
+
+  // Identity providers (Authentication plan, AU3).
+  signInChoices: () => request<SignInChoices>('GET', '/auth/providers'),
+  /** The address a browser goes to, to sign in through a provider. */
+  ssoStartUrl: (slug: string, next?: string) => `/api/auth/sso/${encodeURIComponent(slug)}/start${next ? `?next=${encodeURIComponent(next)}` : ''}`,
+  /** The address to go to, to link a provider to your account (good for a few minutes). */
+  startLink: (slug: string) => request<{ url: string }>('POST', `/auth/sso/${encodeURIComponent(slug)}/link`),
+  signInMethods: () => request<SignInMethods>('GET', '/auth/logins'),
+  unlink: (providerId: string) => request<SignInMethods>('DELETE', `/auth/logins/${encodeURIComponent(providerId)}`),
+  identityProviders: () => request<IdentityProvider[]>('GET', '/identity-providers'),
+  createIdentityProvider: (input: IdentityProviderInput) => request<IdentityProvider>('POST', '/identity-providers', input),
+  updateIdentityProvider: (id: string, input: IdentityProviderInput) => request<IdentityProvider>('PUT', `/identity-providers/${id}`, input),
+  deleteIdentityProvider: (id: string) => request<void>('DELETE', `/identity-providers/${id}`),
+  /** The server's groups, with members and project roles. Admins. */
+  serverGroups: () => request<GroupView[]>('GET', '/groups'),
+  /** Every server group's id and name: anyone signed in. */
+  groupNames: () => request<GroupRef[]>('GET', '/groups/names'),
+  /** Makes a server group. Admins. */
+  addServerGroup: (name: string, description: string | null) => request<GroupView>('POST', '/groups', { name, description }),
+  /** Renames a server group, or changes what it's for. Admins. */
+  saveServerGroup: (groupId: string, name: string, description: string | null) => request<GroupView>('PUT', `/groups/${groupId}`, { name, description }),
+  /** Deletes a server group, with its roles, maps and provider mappings. Admins. */
+  deleteServerGroup: (groupId: string) => request<void>('DELETE', `/groups/${groupId}`),
+  /** Puts a user in a server group (by hand, from then on). Admins. */
+  addServerGroupMember: (groupId: string, userId: string) => request<GroupView>('PUT', `/groups/${groupId}/members/${userId}`),
+  /** Takes a user out of a server group. Admins. */
+  removeServerGroupMember: (groupId: string, userId: string) => request<GroupView>('DELETE', `/groups/${groupId}/members/${userId}`),
+  /** A new SCIM token for the provider, shown this once; it replaces any it had. Admins. */
+  createScimToken: (providerId: string) => request<{ token: string; url: string; provider: IdentityProvider }>('POST', `/identity-providers/${providerId}/scim-token`),
+  /** Stops the provider provisioning over SCIM. Admins. */
+  removeScimToken: (providerId: string) => request<IdentityProvider>('DELETE', `/identity-providers/${providerId}/scim-token`),
+  groupMappings: (providerId: string) => request<GroupMapping[]>('GET', `/identity-providers/${providerId}/mappings`),
+  addGroupMapping: (providerId: string, input: GroupMappingInput) => request<GroupMapping[]>('POST', `/identity-providers/${providerId}/mappings`, input),
+  deleteGroupMapping: (providerId: string, id: string) => request<GroupMapping[]>('DELETE', `/identity-providers/${providerId}/mappings/${id}`),
+  discover: (issuer: string) => request<Discovery>('POST', '/identity-providers/discover', { issuer }),
+  /** Reads a SAML provider's metadata, from its address or as pasted. */
+  samlMetadata: (source: { url?: string; xml?: string }) => request<SamlMetadata>('POST', '/identity-providers/saml-metadata', source),
+  signInSettings: () => request<SignInSettings>('GET', '/sign-in-settings'),
+  saveSignInSettings: (settings: { passwordsForBreakGlassOnly?: boolean; ssoTokenDays?: number; requireSecondFactorForBreakGlass?: boolean }) =>
+    request<SignInSettings>('PUT', '/sign-in-settings', settings),
+  // gears login (AU8): approve the CLI in the browser, or a device code.
+  authorizeCli: (body: { redirectUri: string; codeChallenge: string; codeChallengeMethod: string; state: string | null; name: string | null; deny: boolean }) =>
+    request<{ redirect: string }>('POST', '/cli/authorize', body),
+  cliDevice: (code: string) => request<CliDeviceRequest>('GET', `/cli/device?code=${encodeURIComponent(code)}`),
+  decideCliDevice: (userCode: string, deny: boolean) => request<{ name: string; approved: boolean }>('POST', '/cli/device/approve', { userCode, deny }),
   resetPassword: (id: string) => request<{ temporaryPassword: string }>('POST', `/users/${id}/reset-password`),
+  resetSecondFactor: (id: string) => request<User>('POST', `/users/${id}/reset-second-factor`),
 
   tokens: () => request<Token[]>('GET', '/tokens'),
   createToken: (name: string, expiresInDays: number | null) => request<{ token: string; record: Token }>('POST', '/tokens', { name, expiresInDays }),
@@ -1736,22 +1939,27 @@ export const api = {
   members: (id: string) => request<Member[]>('GET', `/projects/${id}/members`),
   setMember: (id: string, userId: string, role: ProjectRole) => request<Member>('PUT', `/projects/${id}/members/${userId}`, { role }),
   removeMember: (id: string, userId: string) => request<void>('DELETE', `/projects/${id}/members/${userId}`),
-  /** An environment's User Groups. */
-  groups: (id: string, kind: EnvironmentSlug) => request<GroupView[]>('GET', `/projects/${id}/environments/${kind}/groups`),
-  /** Makes a group in an environment. Owners. */
-  addGroup: (id: string, kind: EnvironmentSlug, name: string, description: string | null) =>
-    request<GroupView>('POST', `/projects/${id}/environments/${kind}/groups`, { name, description }),
-  /** Renames a group, or changes what it's for. Owners. */
-  saveGroup: (id: string, kind: EnvironmentSlug, groupId: string, name: string, description: string | null) =>
-    request<GroupView>('PUT', `/projects/${id}/environments/${kind}/groups/${groupId}`, { name, description }),
-  /** Deletes a group. Owners. */
-  deleteGroup: (id: string, kind: EnvironmentSlug, groupId: string) => request<void>('DELETE', `/projects/${id}/environments/${kind}/groups/${groupId}`),
-  /** Puts a project member in a group. Owners. */
-  addGroupMember: (id: string, kind: EnvironmentSlug, groupId: string, userId: string) =>
-    request<GroupView>('PUT', `/projects/${id}/environments/${kind}/groups/${groupId}/members/${userId}`),
-  /** Takes a member out of a group. Owners. */
-  removeGroupMember: (id: string, kind: EnvironmentSlug, groupId: string, userId: string) =>
-    request<GroupView>('DELETE', `/projects/${id}/environments/${kind}/groups/${groupId}/members/${userId}`),
+  /** The group names an environment knows: its maps, the server's groups, and the names the project uses. */
+  groups: (id: string, kind: EnvironmentSlug) => request<EnvironmentGroup[]>('GET', `/projects/${id}/environments/${kind}/groups`),
+  /** Says which server groups a name is in an environment (none: nobody). Owners. */
+  mapGroup: (id: string, kind: EnvironmentSlug, name: string, groupIds: string[]) =>
+    request<EnvironmentGroup>('PUT', `/projects/${id}/environments/${kind}/groups/${encodeURIComponent(name)}`, { groupIds }),
+  /** Forgets a name's map: it's the server group of the same name again. Owners. */
+  unmapGroup: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<void>('DELETE', `/projects/${id}/environments/${kind}/groups/${encodeURIComponent(name)}`),
+  /** The server groups' roles on a project. */
+  groupRoles: (id: string) => request<GroupRole[]>('GET', `/projects/${id}/groups`),
+  // Apps given to people who aren't on the project (AU11): anyone on it reads them, Owners give them.
+  appGrants: (id: string) => request<AppGrant[]>('GET', `/projects/${id}/app-grants`),
+  addAppGrant: (id: string, grant: { environment: EnvironmentSlug; userId?: string | null; groupId?: string | null }) =>
+    request<AppGrant>('POST', `/projects/${id}/app-grants`, grant),
+  removeAppGrant: (id: string, grantId: string) => request<void>('DELETE', `/projects/${id}/app-grants/${grantId}`),
+  /** The apps the caller can open (AU11); `studio` when the Studio is theirs too (an admin, or on a project). */
+  apps: () => request<{ studio: boolean; apps: AppListItem[] }>('GET', '/apps'),
+  /** Gives a server group a role on a project. Owners. */
+  setGroupRole: (id: string, groupId: string, role: ProjectRole) => request<GroupRole>('PUT', `/projects/${id}/groups/${groupId}`, { role }),
+  /** Takes a server group's role on a project away. Owners. */
+  removeGroupRole: (id: string, groupId: string) => request<void>('DELETE', `/projects/${id}/groups/${groupId}`),
 
   model: (id: string) => request<ProjectModel>('GET', `/projects/${id}/model`),
   previewModel: (id: string, document: ModelDocument) => request<SaveResult>('POST', `/projects/${id}/model/preview`, document),
@@ -1834,13 +2042,14 @@ export const api = {
    * parts (an upload session), so it isn't held whole and a storage's minimum part size is kept.
    * `progress` hears the bytes sent so far.
    */
+  /** `form` names a form people who only view may submit (AU11), as `page=…&component=…`: they upload into its file inputs, up to {@link singleUploadBytes}. */
   uploadFile: async (id: string, kind: EnvironmentSlug, file: File, tags: string[], storage?: string | null, progress?: (sent: number) => void, answer?: FileAnswer | null,
-    folder?: string | null, signal?: AbortSignal) => {
+    folder?: string | null, signal?: AbortSignal, form?: string | null) => {
     const files = `/projects/${id}/environments/${kind}/files`
     if (file.size <= singleUploadBytes) {
       const typed = answer ? `&fileType=${encodeURIComponent(answer.type)}&values=${encodeURIComponent(JSON.stringify(answer.values))}` : ''
       const into = folder ? `&folder=${encodeURIComponent(folder)}` : ''
-      const stored = await request<StoredFile>('POST', `${files}?fileName=${encodeURIComponent(file.name)}${tags.length ? `&tags=${encodeURIComponent(tags.join(','))}` : ''}${storage ? `&storage=${encodeURIComponent(storage)}` : ''}${typed}${into}`, file, signal)
+      const stored = await request<StoredFile>('POST', `${files}?fileName=${encodeURIComponent(file.name)}${tags.length ? `&tags=${encodeURIComponent(tags.join(','))}` : ''}${storage ? `&storage=${encodeURIComponent(storage)}` : ''}${typed}${into}${form ? `&${form}` : ''}`, file, signal)
       progress?.(file.size)
       return stored
     }

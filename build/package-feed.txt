@@ -1,0 +1,38 @@
+# The packages of the NuGet feed generated projects restore Ternary.* from: the Docker image's
+# /app/packages (Dockerfile) and artifacts/packages (build/pack-local.ps1). Generated projects
+# take every Ternary.* package from that feed only (their nuget.config), so a package missing
+# here, or a Ternary.* dependency of one, fails their restore (NU1101). build/check-feed.cs
+# checks the feed against this list and the packages' own dependencies.
+#
+# pack:     built from this repository at TernaryDataVersion (Directory.Packages.props).
+# download: taken from nuget.org at TernaryDataVersion.
+
+# Gears itself, and the connectors shipped with it (in every generated API and Worker).
+pack Ternary.Gears.Core
+pack Ternary.Gears.Connectors.S3
+pack Ternary.Gears.Connectors.Smb
+pack Ternary.Gears.Connectors.Sftp
+pack Ternary.Gears.Connectors.WebDav
+# Connectors admins install (not yet on nuget.org).
+pack Ternary.Gears.Connectors.GoogleDrive
+pack Ternary.Gears.Connectors.Microsoft365
+pack Ternary.Gears.Connectors.Box
+pack Ternary.Gears.Connectors.Dropbox
+
+download Ternary.Data.Conversion
+download Ternary.Data.Core
+download Ternary.Data.Query
+download Ternary.Data.Api
+download Ternary.Data.Code
+download Ternary.Code.Core
+download Ternary.Data.Sqlite
+download Ternary.Data.MsSql
+download Ternary.Data.PgSql
+download Ternary.Data.MySql
+download Ternary.Data.MongoDb
+download Ternary.Data.LiteDb
+download Ternary.Data.DuckDb
+download Ternary.Data.Snowflake
+download Ternary.Data.Cosmos
+download Ternary.Data.Csv
+download Ternary.Data.Spreadsheet

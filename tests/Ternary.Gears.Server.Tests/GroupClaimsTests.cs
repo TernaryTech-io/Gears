@@ -29,13 +29,11 @@ public class GroupClaimsTests
             .Single(m => m.GetProperty("email").GetString() == "editor@example.com").GetProperty("userId").GetString()!;
 
         // The editor is in two groups in Development, one named with letters beyond ASCII, and in none in Production.
-        string Groups(string env) => $"/api/projects/{id}/environments/{env}/groups";
+        // Server groups (AU12); Production maps both names to nobody.
+        var finance = await GroupAsync(owner, "Finance", editorId);
+        await GroupAsync(owner, "Équipe Nord", editorId);
         foreach (var name in new[] { "Finance", "Équipe Nord" })
-        {
-            var group = (await Ok<JsonElement>(await owner.PostAsJsonAsync(Groups("development"), new { name }, Json))).GetProperty("id").GetString()!;
-            await Ok<JsonElement>(await owner.PutAsync($"{Groups("development")}/{group}/members/{editorId}", null));
-        }
-        await Ok<JsonElement>(await owner.PostAsJsonAsync(Groups("production"), new { name = "Finance" }, Json));
+            await MapGroupAsync(owner, id, "production", name);
 
         // The app's own code reads the claims.
         var api = Directory.EnumerateDirectories(app.DataPath, "Claimed.Api", SearchOption.AllDirectories).First();
@@ -83,9 +81,7 @@ public class GroupClaimsTests
         Assert.Empty(RuntimeGroups(await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/environments/development/runtime"))));
 
         // Out of a group, out of its claims at once.
-        var finance = (await Ok<JsonElement>(await owner.GetAsync(Groups("development")))).EnumerateArray()
-            .Single(g => g.GetProperty("name").GetString() == "Finance").GetProperty("id").GetString()!;
-        await Ok<JsonElement>(await owner.DeleteAsync($"{Groups("development")}/{finance}/members/{editorId}"));
+        await Ok<JsonElement>(await owner.DeleteAsync($"/api/groups/{finance}/members/{editorId}"));
         Assert.Equal(["Équipe Nord"], (await WhoAsync(editor)).Groups);
         await Ok<JsonElement>(await owner.PostAsync($"/api/projects/{id}/environments/development/app/stop", null));
     }

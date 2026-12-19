@@ -80,10 +80,15 @@ internal static class PageEndpoints
             }
             else
             {
-                var access = Access(projects, context, id, ProjectRole.Viewer);
+                // Saved pages' data is read as the app reads it (AU11): by members, people given the
+                // app, and anyone signed in on a page open to everyone.
+                var access = projects.App(context, id, environment, signedIn: true);
                 project = access.Project;
                 mayRead = MayRead(access, environment, context);
                 limit = LimitFiles(access, environment, context);
+                // Someone only signed in reads a page's or module's data, never a page-less item.
+                if (access.App == AppAudience.SignedIn && string.IsNullOrEmpty(request.Page) && string.IsNullOrEmpty(request.Module))
+                    throw new GearsException(GearsError.NotFound, "No such project.");
                 // A page limited to groups reads its data only for them (and Builders).
                 if (!string.IsNullOrEmpty(request.Page) && string.IsNullOrEmpty(request.Module) && !(await OpensAsync(access, environment, context, token))(request.Page))
                     throw new GearsException(GearsError.NotFound, $"There's no page named {request.Page} in {environment}.");
@@ -132,7 +137,7 @@ internal static class PageEndpoints
             }
             else
             {
-                var access = Access(projects, context, id, ProjectRole.Viewer);
+                var access = projects.App(context, id, environment, signedIn: true);
                 project = access.Project;
                 mayRead = MayRead(access, environment, context);
                 limit = LimitFiles(access, environment, context);
@@ -145,7 +150,7 @@ internal static class PageEndpoints
                         ?? throw new GearsException(GearsError.NotFound, $"There's no module named {request.Module} in {environment}.");
                 }
                 else if (request.Footer)
-                    named = await pages.FooterInAsync(project, environment, token)
+                    named = await pages.FooterInAsync((await access.WithOpenPagesAsync(environment, context, token)).Project, environment, token)
                         ?? throw new GearsException(GearsError.NotFound, $"There's no footer in {environment}.");
                 else
                 {
@@ -183,7 +188,9 @@ internal static class PageEndpoints
         api.MapGet("/projects/{id}/environments/{kind}/page-files/{name}", async (string id, string kind, string name, ProjectService projects,
             PageFileService files, HttpContext context, CancellationToken token) =>
         {
-            var project = Access(projects, context, id, ProjectRole.Viewer).Project;
+            // Images and documents kept with the pages, for anyone who opens one (AU11).
+            var project = (await projects.App(context, id, HostingEndpoints.Kind(kind), signedIn: true)
+                .WithOpenPagesAsync(HostingEndpoints.Kind(kind), context, token)).Project;
             var file = await files.ReadAsync(project, HostingEndpoints.Kind(kind), name, token)
                 ?? throw new GearsException(GearsError.NotFound, $"There's no page file {name} in {kind}.");
             SafeFile(context, file.ContentType);
@@ -314,15 +321,15 @@ internal static class PageEndpoints
     /// Which pages the caller may open in an environment, by name (File-Storage-Plan S6a step 3):
     /// Builders and up every page; anyone else those not limited to groups they aren't in there.
     /// </summary>
-    private static async Task<Func<string, bool>> OpensAsync(ProjectAccess access, EnvironmentSlug environment, HttpContext context, CancellationToken token)
+    internal static async Task<Func<string, bool>> OpensAsync(ProjectAccess access, EnvironmentSlug environment, HttpContext context, CancellationToken token)
     {
-        if (access.Role >= ProjectRole.Builder)
+        if (access.App is null && access.Role >= ProjectRole.Builder)
             return _ => true;
         var navigation = await context.RequestServices.GetRequiredService<Views.AppBuilderService>().NavigationAsync(access.Project, environment, token);
-        if (navigation.Access.Count == 0)
+        if (navigation.Access.Count == 0 && access.App != AppAudience.SignedIn)
             return _ => true;
         var groups = context.RequestServices.GetRequiredService<GroupService>().GroupsOf(access.Project.Id, environment, context.CurrentUser().Id);
-        return page => Views.AppBuilderRules.CanOpen(navigation, page, access.Role, groups);
+        return page => Views.AppBuilderRules.CanOpen(navigation, page, access.Role, groups, access.App);
     }
 
     /// <summary>
@@ -371,19 +378,19 @@ internal static class PageEndpoints
     }
 
     /// <summary>Whether the caller may use a module in an environment (<see cref="Views.AppBuilderRules.CanUseModule"/>).</summary>
-    private static async Task<bool> UsesModuleAsync(ProjectAccess access, EnvironmentSlug environment, string module, PageService pages, HttpContext context,
+    internal static async Task<bool> UsesModuleAsync(ProjectAccess access, EnvironmentSlug environment, string module, PageService pages, HttpContext context,
         CancellationToken token)
     {
-        if (access.Role >= ProjectRole.Builder)
+        if (access.App is null && access.Role >= ProjectRole.Builder)
             return true;
         var navigation = await context.RequestServices.GetRequiredService<Views.AppBuilderService>().NavigationAsync(access.Project, environment, token);
-        if (navigation.Access.Count == 0)
+        if (navigation.Access.Count == 0 && access.App != AppAudience.SignedIn)
             return true;
         IReadOnlyList<PageDocument> all = environment.IsDevelopment ? (await pages.ListAsync(access.Project, token)).Pages
             : context.RequestServices.GetRequiredService<EnvironmentService>().Info(access.Project, environment).AppliedCommit is { } commit
                 ? (await pages.AtCommitAsync(access.Project, commit, token)).Pages : [];
         var groups = context.RequestServices.GetRequiredService<GroupService>().GroupsOf(access.Project.Id, environment, context.CurrentUser().Id);
-        return Views.AppBuilderRules.CanUseModule(navigation, all, module, access.Role, groups);
+        return Views.AppBuilderRules.CanUseModule(navigation, all, module, access.Role, groups, access.App);
     }
 
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)

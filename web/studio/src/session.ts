@@ -12,11 +12,17 @@ export const session = reactive({
   environment: 'development' as EnvironmentSlug,
   hasApplication: true,
   license: null as License | null,
-  setupComplete: null as boolean | null
+  setupComplete: null as boolean | null,
+  /**
+   * Whether the Studio is the signed-in user's (an admin, or on a project), or only apps given
+   * them (AU11): then they land on the Apps page and see only it and Account. Null until read.
+   */
+  studio: null as boolean | null
 })
 
 /** Loads the current user; `null` when signed out. */
 export async function loadSession(): Promise<User | null> {
+  session.studio = null
   try {
     session.user = await api.me()
   } catch {
@@ -33,10 +39,20 @@ export async function loadLicense(): Promise<void> {
   }
 }
 
+/**
+ * Signs out. Through an identity provider set to sign out there too, goes on to its sign-out page,
+ * which sends the browser back to the sign-in page; the promise then never settles, so the caller
+ * doesn't move on meanwhile.
+ */
 export async function signOut(): Promise<void> {
-  await api.logout().catch(() => {})
+  const answer = await api.logout().catch(() => undefined)
   session.user = null
+  session.studio = null
   session.license = null
+  if (answer?.redirect) {
+    window.location.assign(answer.redirect)
+    await new Promise<never>(() => {})
+  }
 }
 
 // The selected environment is remembered per project in this browser.

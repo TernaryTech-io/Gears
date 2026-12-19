@@ -54,13 +54,9 @@ public class PageAccessTests
             }
         }, Json));
 
-        // Finance in Development has the editor; Production's Finance has no one.
-        foreach (var env in new[] { "development", "production" })
-        {
-            var group = (await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/environments/{env}/groups", new { name = "Finance" }, Json))).GetProperty("id").GetString()!;
-            if (env == "development")
-                await Ok<JsonElement>(await owner.PutAsync($"/api/projects/{id}/environments/{env}/groups/{group}/members/{editorId}", null));
-        }
+        // Finance has the editor; Production maps Finance to no one (AU12).
+        await GroupAsync(owner, "Finance", editorId);
+        await MapGroupAsync(owner, id, "production", "Finance");
 
         // The menu limits Ledger to Finance, by name, case aside; a limit names groups, and their names are a group's.
         var navigation = $"/api/projects/{id}/app-builder/navigation";

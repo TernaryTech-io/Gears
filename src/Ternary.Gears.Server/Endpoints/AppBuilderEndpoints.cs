@@ -82,8 +82,9 @@ internal static class AppBuilderEndpoints
         builder.MapGet("/logo", async (string id, string? environment, ProjectService projects, AppBuilderService app, EnvironmentService environments,
             HttpContext context, CancellationToken token) =>
         {
-            var project = Access(projects, context, id, ProjectRole.Viewer).Project;
             var kind = environment is null ? EnvironmentSlug.Development : HostingEndpoints.Kind(environment);
+            // The app's logo, for anyone who opens it (AU11).
+            var project = (await projects.App(context, id, kind, signedIn: true).WithOpenPagesAsync(kind, context, token)).Project;
             string? commit = null;
             if (kind != EnvironmentSlug.Development && (commit = environments.Info(project, kind).AppliedCommit) is null)
                 return Results.NotFound();

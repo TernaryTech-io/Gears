@@ -11,9 +11,12 @@ public sealed class GearsCommands
 {
     private static GearsCli Cli => new(AnsiConsole.Console);
 
-    [Command("login", Description = "Sign in to a Gears server with a personal access token (create one on the Studio's Account page).")]
-    public Task<int> Login([Option('s', Description = "The server, e.g. http://localhost:5180")] string server, [Option('t', Description = "The token; asked for when left out")] string? token = null)
-        => Run(() => Cli.LoginAsync(server, token));
+    [Command("login", Description = "Sign in to a Gears server: in the browser, with a device code (--device), or with a personal access token from the Studio's Account page (-t, --paste).")]
+    public Task<int> Login([Option('s', Description = "The server, e.g. http://localhost:5180")] string server,
+        [Option('t', Description = "A personal access token")] string? token = null,
+        [Option("device", Description = "Sign in on another device: shows a code to enter in the Studio (for a machine with no browser)")] bool device = false,
+        [Option("paste", Description = "Ask for a personal access token to paste")] bool paste = false)
+        => Run(() => Cli.LoginAsync(server, token, device, paste));
 
     [Command("logout", Description = "Forget the token for a server.")]
     public Task<int> Logout([Option('s')] string? server = null) => Run(() => Cli.LogoutAsync(server));

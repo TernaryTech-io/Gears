@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// First-run setup as a two-step wizard: name the instance, then activate it with a Ternary account
-// (which becomes the first admin) or an offline license file.
+// First-run setup as a three-step wizard: name the instance, create the first admin (always with a
+// password: the break-glass account), then activate the license with a Ternary account or an
+// offline license file. The Ternary account only activates; it doesn't sign anyone in.
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { StepItem, TabItem } from '@ternarytech-io/gears-ui'
@@ -14,7 +15,8 @@ const router = useRouter()
 
 const steps: StepItem[] = [
   { title: 'Instance', description: 'Setup code and name' },
-  { title: 'Activate', description: 'License and first admin' }
+  { title: 'Admin', description: 'The first admin' },
+  { title: 'Activate', description: 'The license' }
 ]
 const step = ref(0)
 const modes: TabItem[] = [
@@ -30,7 +32,9 @@ const device = ref<Device | null>(null)
 const error = ref('')
 const busy = ref(false)
 
-const offline = ref({ license: '', email: '', name: '', password: '' })
+const admin = ref({ email: '', name: '', password: '' })
+const confirm = ref('')
+const offline = ref({ license: '' })
 const licenseFile = ref<File | null>(null)
 
 onMounted(async () => {
@@ -38,11 +42,16 @@ onMounted(async () => {
   devMode.value = state.mode === 'Dev'
 })
 
+function adminDone() {
+  error.value = confirm.value === admin.value.password ? '' : "The passwords don't match."
+  if (!error.value) step.value = 2
+}
+
 async function start() {
   error.value = ''
   busy.value = true
   try {
-    device.value = await api.startActivation(setupCode.value, instanceName.value)
+    device.value = await api.startActivation({ setupCode: setupCode.value, instanceName: instanceName.value, ...admin.value })
   } catch (e) {
     error.value = errorText(e, 'Activation failed to start.')
   } finally {
@@ -73,7 +82,7 @@ async function activateOffline() {
   error.value = ''
   busy.value = true
   try {
-    session.user = await api.offlineSetup({ setupCode: setupCode.value, instanceName: instanceName.value, ...offline.value })
+    session.user = await api.offlineSetup({ setupCode: setupCode.value, instanceName: instanceName.value, license: offline.value.license, ...admin.value })
     session.setupComplete = true
     await loadLicense()
     router.push({ name: 'projects' })
@@ -89,7 +98,7 @@ async function activateOffline() {
   <AuthCard wide title="Set up Gears" subtitle="Activate this instance and create the first admin.">
     <template #above>
       <TCard class="mb-3">
-        <TSteps :model-value="step" :items="steps" @update:model-value="value => { if (!device) step = value }" />
+        <TSteps :model-value="step" :items="steps" @update:model-value="value => { if (!device && value < step) step = value }" />
       </TCard>
     </template>
 
@@ -108,13 +117,45 @@ async function activateOffline() {
         </div>
       </form>
 
+      <form v-else-if="step === 1" class="vstack gap-3" @submit.prevent="adminDone">
+        <p class="text-secondary mb-0">The first admin signs in with this email and password, whatever other sign-in is set up later. Keep the password somewhere safe.</p>
+        <div class="row g-3">
+          <div class="col-sm-6">
+            <TFormField label="Admin email" required>
+              <TInput v-model="admin.email" type="email" autocomplete="email" required />
+            </TFormField>
+          </div>
+          <div class="col-sm-6">
+            <TFormField label="Admin name" required>
+              <TInput v-model="admin.name" autocomplete="name" required />
+            </TFormField>
+          </div>
+        </div>
+        <div class="row g-3">
+          <div class="col-sm-6">
+            <TFormField label="Password" description="At least 12 characters." required>
+              <TInput v-model="admin.password" type="password" autocomplete="new-password" minlength="12" required />
+            </TFormField>
+          </div>
+          <div class="col-sm-6">
+            <TFormField label="Confirm" required>
+              <TInput v-model="confirm" type="password" autocomplete="new-password" required />
+            </TFormField>
+          </div>
+        </div>
+        <div class="d-flex justify-content-between">
+          <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 0" />
+          <TButton type="submit" trailing-icon="arrow-right" label="Next" />
+        </div>
+      </form>
+
       <template v-else-if="!device">
         <TTabs v-model="mode" :items="modes" variant="segmented" />
 
         <div v-if="mode === 'ternary'" class="vstack gap-3">
-          <p class="text-secondary mb-0">Sign in with your Ternary account. Its organization's license activates this instance, and you become its first admin.</p>
+          <p class="text-secondary mb-0">Sign in with your Ternary account. Its organization's license activates this instance. The account is used only for the license, not to sign in to Gears.</p>
           <div class="d-flex justify-content-between">
-            <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 0" />
+            <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 1" />
             <TButton icon="key" :loading="busy" label="Sign in with Ternary" @click="start" />
           </div>
         </div>
@@ -128,23 +169,8 @@ async function activateOffline() {
                 aria-label="License text" />
             </div>
           </TFormField>
-          <div class="row g-3">
-            <div class="col-sm-6">
-              <TFormField label="Admin email" required>
-                <TInput v-model="offline.email" type="email" autocomplete="email" required />
-              </TFormField>
-            </div>
-            <div class="col-sm-6">
-              <TFormField label="Admin name" required>
-                <TInput v-model="offline.name" autocomplete="name" required />
-              </TFormField>
-            </div>
-          </div>
-          <TFormField label="Password" description="At least 12 characters." required>
-            <TInput v-model="offline.password" type="password" autocomplete="new-password" minlength="12" required />
-          </TFormField>
           <div class="d-flex justify-content-between">
-            <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 0" />
+            <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 1" />
             <TButton type="submit" :loading="busy" label="Activate" />
           </div>
         </form>

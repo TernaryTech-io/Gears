@@ -152,7 +152,7 @@ public class ProjectExportExitTests
             // What it needs, in Development: its secret, its storage's location, its group.
             await Ok<JsonElement>(await owner.PutAsJsonAsync($"{env}/vault/Hook.Token", new { description = (string?)null, value = "token-1" }, Json));
             await Ok<JsonElement>(await owner.PutAsJsonAsync($"{env}/storages/Archive/location", new { settings = new { root = share } }, Json));
-            await Ok<JsonElement>(await owner.PostAsJsonAsync($"{env}/groups", new { name = "Finance" }, Json));
+            await GroupAsync(owner, "Finance");
             Assert.True((await Ok<JsonElement>(await owner.PostAsync($"{env}/storages/Archive/test", null))).GetProperty("succeeded").GetBoolean());
 
             // It has the design: the models (the relation, the file type's category), the menu, the theme, the logo.

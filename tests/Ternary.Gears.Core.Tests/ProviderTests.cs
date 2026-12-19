@@ -29,15 +29,18 @@ public class ProviderTests
         {
             using var host = new GearsHost(Edition.Community, settings);
             var admin = await host.ActivateAsync();
-            Assert.Equal(admin.Id, host.Users.FindByExternalLogin(GearsUser.TernaryProvider, "dev-account")!.Id);
-            // Updating a user with a linked login (an owned collection) must work on every provider.
-            host.Users.Rename(admin.Id, "Renamed Admin");
-            host.Users.Update(admin.Id, null, null, null);
-            Assert.Equal(admin.Id, host.Users.FindByExternalLogin(GearsUser.TernaryProvider, "dev-account")!.Id);
+            Assert.True(admin.BreakGlass);
 
             var project = host.Projects.Create(admin, "Online Shop", null);
             var editor = host.Users.Create("editor@example.com", "Editor", "correct horse battery");
             host.Projects.SetMember(admin, project.Id, editor.Id, ProjectRole.Editor);
+            // Updating a user with a linked login (an owned collection) must work on every provider.
+            // (The editor, since a break-glass admin can't be linked.)
+            host.Users.Link(editor.Id, "pocket-id", "subject-1");
+            Assert.Equal(editor.Id, host.Users.FindByExternalLogin("pocket-id", "subject-1")!.Id);
+            host.Users.Rename(editor.Id, "Renamed Editor");
+            host.Users.Update(editor.Id, null, null, null);
+            Assert.Equal(editor.Id, host.Users.FindByExternalLogin("pocket-id", "subject-1")!.Id);
             Assert.Equal(GearsError.LicenseLimit, Assert.Throws<GearsException>(() => host.Projects.Create(admin, "Second", null)).Error);
             Assert.Equal(new LicenseUsage(1, 1, 1, 0), host.Licenses.Usage());
             Assert.Single(host.Projects.List(editor));

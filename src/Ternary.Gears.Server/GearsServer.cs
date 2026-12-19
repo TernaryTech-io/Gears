@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Http.Json;
 using Ternary.Gears.Data;
 using Ternary.Gears.Licensing;
@@ -22,9 +23,26 @@ public sealed class GearsServerOptions
 
     /// <summary>
     /// The address people reach Gears at (<c>https://gears.example.com</c>), when a proxy hides it:
-    /// OAuth 2 sign-in sends people back to it. Unset, the address of each request is used.
+    /// OAuth 2 sign-in sends people back to it. Unset, the address of each request is used. When
+    /// it's HTTPS, every request counts as HTTPS (a proxy in front ends TLS), the sign-in cookie
+    /// is always Secure, and responses carry HSTS.
     /// </summary>
     public string? PublicUrl { get; set; }
+
+    /// <summary>
+    /// Where the Studio is, when this server isn't what serves it: <c>npm run dev</c>'s
+    /// <c>http://localhost:5173</c> in Development. <c>gears login</c> opens its approval pages
+    /// there (AU8). Unset, the Studio is at the public address.
+    /// </summary>
+    public string? StudioUrl { get; set; }
+
+    /// <summary>
+    /// The reverse proxies whose <c>X-Forwarded-For</c> and <c>X-Forwarded-Proto</c> Gears trusts:
+    /// addresses (<c>10.0.0.5</c>) or networks (<c>172.16.0.0/12</c>, Docker's default range).
+    /// Without them, the client's address is the proxy's, so the sign-in rate limit and log see
+    /// one address for everyone. Loopback is always trusted.
+    /// </summary>
+    public string[] TrustedProxies { get; set; } = [];
 }
 
 /// <summary>Builds the Gears server.</summary>
@@ -61,9 +79,20 @@ public static class GearsServer
             if (section[nameof(Workspaces.WorkspaceOptions.ConnectorsPath)] is null)
                 workspaces.ConnectorsPath = Path.Combine(options.DataPath, "connectors");
         });
-        services.AddGearsAuth();
-        services.AddSingleton<TernarySignIn>();
+        services.AddGearsAuth(builder.Configuration);
+        services.Configure<ForwardedHeadersOptions>(forwarded =>
+        {
+            forwarded.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+            foreach (var proxy in options.TrustedProxies.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()))
+            {
+                if (proxy.Contains('/'))
+                    forwarded.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(proxy));
+                else
+                    forwarded.KnownProxies.Add(System.Net.IPAddress.Parse(proxy));
+            }
+        });
         services.AddHostedService<CheckInService>();
+        services.AddHostedService<SignInCleanupService>();
         services.AddHostedService<AppResumeService>();
         services.AddHostedService<ViewCleanupService>();
         services.AddHostedService<ScheduleService>();
@@ -86,15 +115,73 @@ public static class GearsServer
         return builder;
     }
 
+    /// <summary>
+    /// The <c>reset-admin</c> command: gives the admin with <paramref name="email"/> a temporary
+    /// password, enables them and makes them a break-glass admin, and logs it.
+    /// </summary>
+    /// <returns>The exit code: 0, or 1 when no admin has the email.</returns>
+    public static int ResetAdmin(IServiceProvider services, string email, TextWriter output, TextWriter error)
+    {
+        services.GetRequiredService<GearsDatabaseBuilder>().EnsureCreated();
+        try
+        {
+            var (admin, temporary) = services.GetRequiredService<Users.UserService>().ResetFromServer(email);
+            services.GetRequiredService<Users.SignInLog>().Record(admin, null, "server", Records.SignInOutcome.PasswordReset);
+            output.WriteLine($"Temporary password for {admin.Email}: {temporary}");
+            output.WriteLine("They must change it when they sign in. Their sessions have been ended.");
+            return 0;
+        }
+        catch (GearsException ex)
+        {
+            error.WriteLine(ex.Message);
+            return 1;
+        }
+    }
+
     /// <summary>Creates the Gears database, then maps the API and the Studio.</summary>
     public static WebApplication UseGearsServer(this WebApplication app)
     {
         app.Services.GetRequiredService<GearsDatabaseBuilder>().EnsureCreated();
+        var server = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<GearsServerOptions>>().Value;
+        // Each enabled identity provider becomes a sign-in scheme (AU3), and follows its changes.
+        app.Services.GetRequiredService<IdentityProviderSchemes>().Sync();
+        // Groups on the server (AU12): per-environment groups and the mappings to them convert once.
+        if (app.Services.GetRequiredService<Users.GroupMigration>().Run() is { Any: true } converted)
+            app.Logger.LogWarning("Groups are now the server's: {Groups} environment group(s), {Mappings} provider mapping(s) and {Memberships} provider-given project role(s) were converted. See Administration › Users › Groups.",
+                converted.Groups, converted.Mappings, converted.Memberships);
+        if (app.Services.GetRequiredService<Users.UserService>().EnsureBreakGlass() is > 0 and var marked)
+            app.Logger.LogWarning("{Count} admin(s) with a password became break-glass admins, who always sign in with a password. Change it on the Users page.", marked);
+
+        // Behind a reverse proxy: the client's address and scheme from trusted proxies, and HTTPS
+        // when the public address is (the proxy ends TLS, so Gears itself sees HTTP).
+        app.UseForwardedHeaders();
+        var publicHttps = Uri.TryCreate(server.PublicUrl, UriKind.Absolute, out var publicUri) && publicUri.Scheme == Uri.UriSchemeHttps;
+        if (publicHttps)
+        {
+            app.Use((context, next) =>
+            {
+                context.Request.Scheme = Uri.UriSchemeHttps;
+                return next(context);
+            });
+            app.UseHsts();
+        }
+
         // Made now, so it hears every environment move to a commit and builds its API documentation.
         app.Services.GetRequiredService<Ternary.Gears.ApiDocs.ApiDocsService>();
 
         app.UseExceptionHandler(error => error.Run(ErrorHandling.WriteProblemAsync));
         app.UseStatusCodePages();
+        // The pages that approve the CLI (AU8) are never shown in another site's frame, where a
+        // click on Allow could be stolen (the pages check too, for a copy the service worker serves).
+        app.Use((context, next) =>
+        {
+            if (context.Request.Path.StartsWithSegments("/cli", StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.Headers.XFrameOptions = "DENY";
+                context.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'";
+            }
+            return next(context);
+        });
         app.UseDefaultFiles();
         // The Studio as an installable app: its manifest, and its service worker, which is never cached
         // (a browser checks it for updates; a stale one would stay in charge).
@@ -110,7 +197,9 @@ public static class GearsServer
             }
         };
         app.UseStaticFiles(files);
+        app.UseMiddleware<FreshSessionOnSignIn>();
         app.UseAuthentication();
+        app.UseRateLimiter();
         app.UseMiddleware<SetupGate>();
         app.UseAuthorization();
         app.UseMiddleware<PasswordChangeGate>();
@@ -118,8 +207,11 @@ public static class GearsServer
         var api = app.MapGroup("/api");
         api.MapSetupEndpoints();
         api.MapAuthEndpoints();
+        api.MapSsoEndpoints();
         api.MapUserEndpoints();
+        api.MapGroupEndpoints();
         api.MapTokenEndpoints();
+        api.MapCliEndpoints();
         api.MapProjectEndpoints();
         api.MapModelEndpoints();
         api.MapRepositoryEndpoints();
@@ -149,6 +241,9 @@ public static class GearsServer
         api.MapLicenseEndpoints();
         api.MapFallback(() => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "No such API endpoint."));
 
+        // Provisioning by identity providers (AU9), with their own tokens.
+        app.MapScimEndpoints();
+
         // The projects' apps, through the role-checking proxy.
         app.MapAppProxy();
 
@@ -162,7 +257,7 @@ public static class GearsServer
         app.Lifetime.ApplicationStarted.Register(() =>
         {
             var address = app.Services.GetService<IServer>()?.Features.Get<IServerAddressesFeature>()?.Addresses.FirstOrDefault();
-            app.Services.GetRequiredService<SetupService>().AnnounceIfNeeded(address);
+            app.Services.GetRequiredService<SetupService>().AnnounceIfNeeded(server.PublicUrl is { Length: > 0 } configured ? configured : address);
         });
         return app;
     }
@@ -183,10 +278,15 @@ internal sealed class SetupGate(RequestDelegate next, SetupService setup)
     }
 }
 
-/// <summary>A user with a temporary password can only change it (or sign out, or see who they are).</summary>
+/// <summary>
+/// A user with a temporary password can only change it, sign out, see who they are, or sign in
+/// again (as themselves or someone else: a sign-in must never be refused for the cookie it replaces).
+/// Then a break-glass admin this instance requires a second factor of, who has none, can only set
+/// one up (AU10).
+/// </summary>
 internal sealed class PasswordChangeGate(RequestDelegate next)
 {
-    private static readonly string[] Allowed = ["/api/auth/me", "/api/auth/password", "/api/auth/logout", "/api/setup"];
+    private static readonly string[] Allowed = ["/api/auth/me", "/api/auth/password", "/api/auth/logout", "/api/auth/login", "/api/setup"];
 
     public async Task InvokeAsync(HttpContext context)
     {
@@ -197,9 +297,16 @@ internal sealed class PasswordChangeGate(RequestDelegate next)
         {
             try
             {
-                if (context.CurrentUser().MustChangePassword)
+                var user = context.CurrentUser();
+                if (user.MustChangePassword)
                 {
                     await ErrorHandling.WriteAsync(context, new GearsException(GearsError.Forbidden, "Change your temporary password first."), "password_change_required");
+                    return;
+                }
+                if (!path.StartsWithSegments("/api/auth/second-factor") && context.RequestServices.GetRequiredService<Users.UserService>().MustSetUpSecondFactor(user))
+                {
+                    await ErrorHandling.WriteAsync(context, new GearsException(GearsError.Forbidden,
+                        "Set up a second factor first: break-glass admins need one here."), "second_factor_setup_required");
                     return;
                 }
             }
@@ -209,6 +316,39 @@ internal sealed class PasswordChangeGate(RequestDelegate next)
             }
         }
         await next(context);
+    }
+}
+
+/// <summary>
+/// Hourly: deletes ended sessions (past their absolute expiry, or idle too long) and sign-in
+/// events older than <see cref="Users.SignInLog.Retention"/>.
+/// </summary>
+internal sealed class SignInCleanupService(Users.SignInLog log, Users.SessionService sessions,
+    Microsoft.Extensions.Options.IOptionsMonitor<SignInOptions> options, ILogger<SignInCleanupService> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    sessions.Prune(options.CurrentValue.IdleTimeout);
+                    log.Prune();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Ended sessions or old sign-in events couldn't be deleted.");
+                }
+                await Task.Delay(TimeSpan.FromHours(1), stoppingToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopping.
+        }
     }
 }
 

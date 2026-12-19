@@ -5,12 +5,14 @@
   Docker image makes /app/packages.
 
 .DESCRIPTION
-  Everything is at one version: TernaryDataVersion in Gears' Directory.Packages.props, the
-  Ternary.Data version Gears builds with and writes into the projects it generates.
-   - Ternary.Gears.Core (the automation engine a project's Worker runs pipelines with), the
-     connectors shipped with Gears (Ternary.Gears.Connectors.S3, .Smb, .Sftp and .WebDav) and the ones published for
-     admins to install (Ternary.Gears.Connectors.GoogleDrive, .Microsoft365, .Box and .Dropbox) are packed from this repository.
-   - The Ternary.Data packages are downloaded from nuget.org.
+  The packages are listed in build/package-feed.txt, shared with the Dockerfile. Everything is at
+  one version: TernaryDataVersion in Gears' Directory.Packages.props, the Ternary.Data version
+  Gears builds with and writes into the projects it generates.
+   - "pack": Ternary.Gears.Core (the automation engine a project's Worker runs pipelines with),
+     the connectors shipped with Gears and the ones admins install, packed from this repository.
+   - "download": the Ternary.Data packages, from nuget.org.
+  Then build/check-feed.cs checks that every listed package, and every Ternary.* dependency of
+  one, is in the feed. (This machine's NuGet cache can hide a gap; the Docker image's can't.)
   Packing Gears' own packages again at the same version would leave NuGet serving its cached
   copy, so this also takes them out of the global packages folder. Restores skip NuGet's HTTP
   cache: it keeps a feed's version list for 30 minutes, so a version pushed just before this
@@ -31,8 +33,12 @@ if ($LASTEXITCODE -ne 0 -or -not $version) { throw 'TernaryDataVersion could not
 Write-Host "Ternary.Data $version"
 New-Item -ItemType Directory -Force $Output | Out-Null
 
+$list = Join-Path $PSScriptRoot 'package-feed.txt'
+$entries = Get-Content $list | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') } |
+    ForEach-Object { $kind, $id = $_ -split '\s+', 2; [pscustomobject]@{ Kind = $kind; Id = $id } }
+
 # Gears' own packages, at the Ternary.Data version.
-$gearsPackages = 'Ternary.Gears.Core', 'Ternary.Gears.Connectors.S3', 'Ternary.Gears.Connectors.Smb', 'Ternary.Gears.Connectors.Sftp', 'Ternary.Gears.Connectors.WebDav', 'Ternary.Gears.Connectors.GoogleDrive', 'Ternary.Gears.Connectors.Microsoft365', 'Ternary.Gears.Connectors.Box', 'Ternary.Gears.Connectors.Dropbox'
+$gearsPackages = @($entries | Where-Object Kind -eq 'pack' | ForEach-Object Id)
 $globalPackages = ((dotnet nuget locals global-packages --list) -replace '^global-packages:\s*', '').Trim()
 foreach ($id in $gearsPackages) {
     Write-Host "Packing $id $version"
@@ -43,10 +49,7 @@ foreach ($id in $gearsPackages) {
 }
 
 # Ternary.Data's packages, from nuget.org: projects take every Ternary.* package from this feed.
-$dataPackages = 'Ternary.Data.Conversion', 'Ternary.Data.Core', 'Ternary.Data.Query', 'Ternary.Data.Api',
-    'Ternary.Data.Sqlite', 'Ternary.Data.MsSql', 'Ternary.Data.PgSql', 'Ternary.Data.MySql',
-    'Ternary.Data.MongoDb', 'Ternary.Data.LiteDb', 'Ternary.Data.Csv', 'Ternary.Data.Spreadsheet',
-    'Ternary.Data.Code', 'Ternary.Data.DuckDb', 'Ternary.Code.Core'
+$dataPackages = @($entries | Where-Object Kind -eq 'download' | ForEach-Object Id)
 $download = Join-Path ([System.IO.Path]::GetTempPath()) "gears-pack-$([guid]::NewGuid().ToString('n'))"
 New-Item -ItemType Directory -Force $download | Out-Null
 try {
@@ -68,3 +71,17 @@ finally {
     Remove-Item -Recurse -Force $download -ErrorAction SilentlyContinue
 }
 Write-Host "Packed $($gearsPackages.Count) and downloaded $($dataPackages.Count) packages at $version into $((Resolve-Path $Output).Path)"
+
+# The same check the Docker image's build runs, away from this repository's Directory.*.props.
+$check = Join-Path ([System.IO.Path]::GetTempPath()) "gears-check-feed-$([guid]::NewGuid().ToString('n'))"
+New-Item -ItemType Directory -Force $check | Out-Null
+try {
+    Copy-Item (Join-Path $PSScriptRoot 'check-feed.cs') $check
+    Push-Location $check
+    dotnet run check-feed.cs -- (Resolve-Path $Output).Path $list $version
+    if ($LASTEXITCODE -ne 0) { throw 'The feed is missing packages (above).' }
+}
+finally {
+    Pop-Location
+    Remove-Item -Recurse -Force $check -ErrorAction SilentlyContinue
+}

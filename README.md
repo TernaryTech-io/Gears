@@ -29,6 +29,104 @@ cd ../../src/Ternary.Gears.Server && dotnet run    # http://localhost:5180, Deve
 Rerun `pack-local.ps1` after changing Ternary.Data. New projects pick up the newest version in
 the feed; existing ones keep theirs (`Directory.Packages.props` in their repository).
 
+## Sign-in
+
+- **The first admin** is made in the setup wizard, always with a password. It's a
+  **break-glass admin**: it signs in with its password whatever other sign-in is set up, and
+  can't be linked to an identity provider. Gears keeps at least one enabled. The Users page marks
+  others, and lists every sign-in, failed sign-in and sign-out of the last 90 days.
+- **No admin can sign in?**
+  - An instance set up when Ternary accounts signed in may have admins with no password. While
+    none has one, the server's log has a one-time recovery link (`/recover?code=…`).
+  - A forgotten password: run `reset-admin` on the server. It prints a temporary password,
+    which must be changed at sign-in. It also takes away a lost second factor.
+
+    ```
+    dotnet run --project src/Ternary.Gears.Server -- reset-admin you@example.com
+    docker compose exec gears gears-entrypoint dotnet Ternary.Gears.Server.dll reset-admin you@example.com
+    ```
+- **A second factor for passwords:** anyone with a password can add an authenticator app
+  (TOTP) from Account, with ten recovery codes. Settings › Sign-in can require it of
+  break-glass admins. An admin resets a lost one from Users. People who sign in through an
+  identity provider use its own multi-factor sign-in.
+- **Identity providers** (OpenID Connect, every edition): add them in Settings › Sign-in.
+  - Each one needs:
+    - its issuer (**Check** reads its discovery document);
+    - a client id and secret from the provider;
+    - the redirect URI the page shows, registered at the provider:
+      `{PublicUrl}/api/auth/sso/{slug}/callback`.
+  - Gears knows someone by the provider's subject id, never by email.
+  - People link a provider from Account › Sign-in methods. A provider can also:
+    - create users at their first sign-in (just in time);
+    - link an existing user by a verified email, in the allowed domains.
+  - **Group mappings,** on a provider's edit card: a group in its groups claim gives instance
+    admin, or a place in a Gears group (which can make one for it).
+    - At each sign-in, what the provider gave follows the person's groups.
+    - What was given by hand is never touched. Adding someone to a group by hand makes the
+      provider's membership yours.
+  - **Provisioning over SCIM 2.0** (Department and Enterprise), at `{PublicUrl}/scim/v2` with
+    a token made on the provider's card. Pocket ID and Entra ID can send it.
+    - The provider creates people before their first sign-in, linked by its id for them, and
+      keeps them current. Removing someone disables and unlinks them and revokes their tokens.
+    - It sees only the people linked to it. Its groups count through its group mappings.
+  - **Groups** are the server's (Administration › Users › Groups).
+    - Projects give groups roles on their Members page. A user's role is the highest of their
+      own and their groups'.
+    - Pages, models and file categories name groups. A name is the group of the same name,
+      unless an environment maps it to others (the environment's Groups card), so Development's
+      Finance can be a group of testers.
+    - Groups made per environment before this convert at start.
+  - **Apps for people who aren't on the project:** a project's Members page gives an
+    environment's app to users or groups (App access). They open it as Viewers, take no seat,
+    and land on an Apps page with nothing of the Studio.
+    - A page can be open to anyone signed in to Gears (the Navigation Builder), view only.
+    - A form in Create mode can let viewers submit it ("Viewers can submit"), with its file
+      inputs' uploads.
+    - Once a provider has mappings, it creates and lets in only people it created who are in a
+      mapped group, unless it's set to let everyone in.
+  - **Logout:**
+    - A provider can be set to sign people out there too when they sign out of Gears.
+    - Its back-channel logout ends the Gears sessions it names, and its front-channel logout is
+      taken as best effort.
+    - The provider's edit card lists the logout URIs to register at the provider.
+  - **SAML 2.0 providers** (Department and Enterprise): **SAML 2.0** on Settings › Sign-in.
+    - Read the provider's metadata from its address, or paste it.
+    - Register Gears' metadata (`/api/auth/sso/{slug}/metadata`) at the provider.
+    - Gears signs its requests. It takes only signed answers, from the provider's own
+      certificates, and identifies people by a persistent NameID or an attribute you name, never
+      an email.
+    - Single logout can be turned on per provider.
+  - **Google, Microsoft Entra ID and GitHub** have presets in **Add a provider**.
+    - Google's groups are the Workspace domain (`hd`).
+    - Entra identifies people by object id. A provider for any tenant takes only the tenants you
+      list, and groups past Entra's limit are read from Microsoft Graph
+      (`GroupMember.Read.All`).
+    - GitHub (github.com or Enterprise Server) identifies people by user id, and its groups are
+      organizations and teams (`acme`, `acme/ops`, with `read:org`).
+    - At providers anyone can join, new users need an allowed email domain or a mapped group.
+  - **`gears login`** opens the Studio in the browser. Sign in there by any method, and allow
+    the CLI. On a machine with no browser it shows a code to enter at `/cli/device` instead.
+    Tokens of people who sign in through an identity provider last 90 days (Settings ›
+    Sign-in), so someone removed there loses CLI access in time.
+  - Settings › Sign-in can keep passwords for break-glass admins only.
+  - Every refused sign-in, with its reason, is in the Users page's sign-in log.
+  - A provider must be HTTPS. To try one at an `http://` address on your own machine, set
+    `Gears:SignIn:AllowHttpIdentityProviders` (it's always allowed in Development).
+- **Behind a reverse proxy,** set:
+  - `Gears:PublicUrl` (`Gears__PublicUrl`) to the address people use. When it's HTTPS, Gears
+    treats every request as HTTPS, always marks the cookie Secure, and sends HSTS.
+  - `Gears:TrustedProxies` (`Gears__TrustedProxies__0`, …) to the proxy's address or network
+    (`172.16.0.0/12` covers Docker's default networks). Without it, everyone seems to come from
+    the proxy's address, so they share the sign-in rate limit, and the log shows the proxy.
+- **Sessions** are kept in the Gears database: the cookie holds only an id. Account › Sessions
+  lists yours and ends them, and Users › Sign out everywhere ends someone else's. Disabling a
+  user, resetting a password (`reset-admin` too) or changing your own ends sessions.
+- **Limits,** under `Gears:SignIn`:
+  - `IdleTimeout` (8 hours) and `AbsoluteTimeout` (7 days);
+  - `MaxFailures` (10) failed sign-ins in a row, for one email from one address, locks that
+    email out from there for `Lockout` (15 minutes), even for the right password;
+  - `RequestsPerMinute` (30) to the sign-in, setup and recovery endpoints from one address.
+
 ## Projects, models and builds
 
 - **The repository:** each project is a git repository under `data/repos/{slug}`, created from
@@ -91,10 +189,10 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     `resources/archive/Api-Documentation-Plan.md`.
   - The proxy adds a per-start host key, and `GearsHost.cs` (a hosting startup, so `Program.cs`
     needn't call it) refuses requests without it. It also signs in the user the proxy names
-    (`X-Gears-User`, `X-Gears-Role`), so `[Authorize]` endpoints work, with their User Groups in
+    (`X-Gears-User`, `X-Gears-Role`), so `[Authorize]` endpoints work, with their group names in
     that environment (`X-Gears-Groups`) as `groups` claims (`GearsHost.GroupClaim`). Responses can't set
     cookies or run scripts on the Studio's origin.
-  - A model can be limited to User Groups (the Model Builder's **Access**, kept in
+  - A model can be limited to groups (the Model Builder's **Access**, kept in
     `.gears/model-access.json`). Below Builder, the proxy then also needs a group that grants each
     operation, on top of the role; so do pages' data and the Studio's queries, for Read. Service keys
     aren't limited.
@@ -184,7 +282,7 @@ dotnet tool install -g Ternary.Gears.Cli --add-source artifacts/packages --prere
 ```
 
 ```
-gears login --server http://localhost:5180      # paste a token from the Studio's Account page
+gears login --server http://localhost:5180      # signs in in the browser; --device for a code, --paste for a token
 gears projects
 gears clone online-shop                         # your role on the project must be Developer or Owner
 cd online-shop

@@ -35,10 +35,19 @@ public sealed record PipelineChecks(string Name, List<PipelineProblem> Issues);
 public sealed record NodeCatalog(string? Commit, bool Described, DateTime? Since, List<NodeType> NodeTypes, List<PipelineChecks> Pipelines, List<JsonElement> Unreadable);
 public sealed record NodeTemplate(string Name, List<SourceFile> Files);
 
+/// <summary>A device sign-in (<c>gears login --device</c>): the code to show, where to enter it, and how often to ask.</summary>
+public sealed record CliDevice(string DeviceCode, string UserCode, string VerificationUri, string VerificationUriComplete, int Interval, int ExpiresIn);
+
+/// <summary>Where <c>gears login</c> sends people: the Studio's approval pages (in Development, Vite's server).</summary>
+public sealed record CliPages(string AuthorizeUrl, string DeviceUrl);
+
+/// <summary>The access token <c>gears login</c> got, and whose it is.</summary>
+public sealed record CliToken(string Token, string Email, string Name, DateTime? Expires);
+
 /// <summary>A new connector's parts (<c>gears connectors new</c>): how it signs in, and whether it has a storage, a picker, nodes, tests and a database kind.</summary>
 public sealed record ConnectorOptions(string Auth = "custom", bool Storage = false, bool Options = false, bool Nodes = true, bool Tests = true, bool Database = false);
 
-/// <summary>The Gears server API the CLI uses, authenticated with a personal access token.</summary>
+/// <summary>The Gears server API the CLI uses, authenticated with a personal access token (none for <c>gears login</c>'s own calls).</summary>
 public sealed class GearsClient : IDisposable
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
@@ -50,8 +59,34 @@ public sealed class GearsClient : IDisposable
         _http = http ?? new HttpClient();
         _http.BaseAddress ??= server;
         _http.Timeout = TimeSpan.FromMinutes(10);
-        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (!string.IsNullOrEmpty(token))
+            _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
     }
+
+    /// <summary>The Studio's approval pages, or <see langword="null"/> from a server older than them.</summary>
+    public async Task<CliPages?> CliPagesAsync(CancellationToken token = default)
+    {
+        try
+        {
+            return await Get<CliPages>("api/cli", token);
+        }
+        catch (GearsApiException ex) when (ex.Status == 404)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Starts a device sign-in.</summary>
+    public Task<CliDevice> StartDeviceAsync(string name, CancellationToken token = default)
+        => Send<CliDevice>(HttpMethod.Post, "api/cli/device", JsonContent.Create(new { name }, options: Json), token);
+
+    /// <summary>
+    /// Trades a browser sign-in's code (with its PKCE verifier and address) or a device code for
+    /// an access token. Until a device code is approved this throws <see cref="GearsApiException"/>
+    /// with <c>authorization_pending</c> or <c>slow_down</c>.
+    /// </summary>
+    public Task<CliToken> CliTokenAsync(string? code, string? codeVerifier, string? redirectUri, string? deviceCode, CancellationToken token = default)
+        => Send<CliToken>(HttpMethod.Post, "api/cli/token", JsonContent.Create(new { code, codeVerifier, redirectUri, deviceCode }, options: Json), token);
 
     public Task<Me> MeAsync(CancellationToken token = default) => Get<Me>("api/auth/me", token);
 

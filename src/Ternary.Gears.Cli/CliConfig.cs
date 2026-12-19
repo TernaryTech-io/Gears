@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Ternary.Gears.Cli;
 
@@ -19,6 +20,10 @@ public sealed class CliConfig
 
     private static string FilePath => Path.Combine(Folder, "credentials.json");
 
+    /// <summary>Where <see cref="Save"/> writes: the credentials file, or another file (tests).</summary>
+    [JsonIgnore]
+    public string? Location { get; set; }
+
     public static CliConfig Load()
     {
         try
@@ -33,8 +38,9 @@ public sealed class CliConfig
 
     public void Save()
     {
-        Directory.CreateDirectory(Folder);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions(GearsClient.Json) { WriteIndented = true }));
+        var path = Location ?? FilePath;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, JsonSerializer.Serialize(this, new JsonSerializerOptions(GearsClient.Json) { WriteIndented = true }));
     }
 
     /// <summary>"http://host:5180/" → "http://host:5180".</summary>

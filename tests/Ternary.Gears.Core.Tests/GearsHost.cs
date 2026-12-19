@@ -88,10 +88,13 @@ public sealed class GearsHost : IDisposable
     public AccessTokenService Tokens => Services.GetRequiredService<AccessTokenService>();
     public DevLicensingClient DevClient => Services.GetRequiredService<DevLicensingClient>();
 
-    /// <summary>Runs setup through the dev stub's device flow and returns the first admin.</summary>
+    /// <summary>The first admin's password in <see cref="ActivateAsync"/>.</summary>
+    public const string AdminPassword = "correct horse battery";
+
+    /// <summary>Runs setup through the dev stub's device flow and returns the first admin (dev@ternary.local).</summary>
     public async Task<Records.GearsUser> ActivateAsync()
     {
-        var device = await Setup.StartActivationAsync(Setup.SetupCode, "Test instance");
+        var device = await Setup.StartActivationAsync(Setup.SetupCode, "Test instance", "dev@ternary.local", "Dev Admin", AdminPassword);
         var (status, admin) = await Setup.CompleteActivationAsync(Setup.SetupCode, device.DeviceCode);
         Assert.Equal(DeviceTokenStatus.Approved, status);
         return admin!;

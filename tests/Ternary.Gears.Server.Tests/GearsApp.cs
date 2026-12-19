@@ -35,6 +35,8 @@ public sealed class GearsApp(Edition edition = Edition.Community, Action<IServic
         builder.UseSetting("TernaryData:DataSources:Gears:ConnectionString", $"Data Source={Path.Combine(_folder, "gears.db")}");
         builder.UseSetting("TernaryData:DataSources:Gears:Mode", "NewDatabase");
         builder.UseSetting("Gears:Workspaces:PackageFeed", PackageFeed);
+        // Every test client shares one address; a test that limits it sets its own (SignInTests).
+        builder.UseSetting("Gears:SignIn:RequestsPerMinute", "10000");
         if (services is not null)
             builder.ConfigureServices(services);
     }
@@ -56,13 +58,16 @@ public sealed class GearsApp(Edition edition = Edition.Community, Action<IServic
 
     public string SetupCode => Services.GetRequiredService<SetupService>().SetupCode;
 
+    /// <summary>The first admin's password in <see cref="ActivateAsync"/>.</summary>
+    public const string AdminPassword = "correct horse battery";
+
     /// <summary>Activates through the dev stub; returns a client signed in as the first admin.</summary>
     public async Task<HttpClient> ActivateAsync()
     {
         var client = CreateClient();
         // Long requests (a rerun of 100,000 items) outlast HttpClient's default 100 seconds.
         client.Timeout = TimeSpan.FromMinutes(30);
-        var device = await Ok<JsonElement>(await client.PostAsJsonAsync("/api/setup/activate", new { setupCode = SetupCode, instanceName = "Test" }, Json));
+        var device = await Ok<JsonElement>(await client.PostAsJsonAsync("/api/setup/activate", new { setupCode = SetupCode, instanceName = "Test", email = "dev@ternary.local", name = "Dev Admin", password = AdminPassword }, Json));
         var poll = await Ok<JsonElement>(await client.PostAsJsonAsync("/api/setup/activate/complete",
             new { setupCode = SetupCode, deviceCode = device.GetProperty("deviceCode").GetString() }, Json));
         Assert.Equal("Approved", poll.GetProperty("status").GetString());
@@ -88,6 +93,36 @@ public sealed class GearsApp(Edition edition = Edition.Community, Action<IServic
         var client = await app.LoginAsync(email, "temporary password");
         Assert.True((await client.PostAsJsonAsync("/api/auth/password", new { currentPassword = "temporary password", newPassword = "their own passphrase" }, Json)).IsSuccessStatusCode);
         return client;
+    }
+
+    /// <summary>A server group (AU12) by name, made if there's none, with these users put in it. Admins only.</summary>
+    /// <returns>The group's id.</returns>
+    public static async Task<string> GroupAsync(HttpClient admin, string name, params string[] userIds)
+    {
+        var all = await Ok<JsonElement>(await admin.GetAsync("/api/groups"));
+        var found = all.EnumerateArray().FirstOrDefault(g => string.Equals(g.GetProperty("name").GetString(), name, StringComparison.OrdinalIgnoreCase));
+        var id = found.ValueKind == JsonValueKind.Object
+            ? found.GetProperty("id").GetString()!
+            : (await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/groups", new { name }, Json))).GetProperty("id").GetString()!;
+        foreach (var user in userIds)
+            await Ok<JsonElement>(await admin.PutAsync($"/api/groups/{id}/members/{user}", null));
+        return id;
+    }
+
+    /// <summary>Maps a group name in an environment to server groups (none: nobody).</summary>
+    public static async Task<JsonElement> MapGroupAsync(HttpClient owner, string projectId, string environment, string name, params string[] groupIds)
+        => await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{projectId}/environments/{environment}/groups/{Uri.EscapeDataString(name)}", new { groupIds }, Json));
+
+    /// <summary>
+    /// <paramref name="name"/> in one environment only, as a group of its own ("Finance testing")
+    /// with these users: how a test gives each environment its own members (AU12).
+    /// </summary>
+    /// <returns>The server group's id.</returns>
+    public static async Task<string> EnvironmentGroupAsync(HttpClient admin, string projectId, string environment, string name, params string[] userIds)
+    {
+        var id = await GroupAsync(admin, $"{name} {environment}", userIds);
+        await MapGroupAsync(admin, projectId, environment, name, id);
+        return id;
     }
 
     /// <summary>Waits up to three minutes for <paramref name="condition"/>.</summary>

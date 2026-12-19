@@ -227,22 +227,35 @@ From the [Gears plan](archive/Gears-Plan.md) (API Builder).
 
 ## 7. Sign-in, security and the platform
 
-From the [Gears plan](archive/Gears-Plan.md) (Phase 9) and the
+From the [Authentication plan](Authentication-Plan.md) (2026-12-18), the
+[Gears plan](archive/Gears-Plan.md) (Phase 9) and the
 [Ternary platform plan](archive/Ternary-Platform-Plan.md).
 
-- **Planned: app sign-in for people who aren't project members** (issue #6). Today only Studio
-  users with a project role can open an app. It waits for SSO.
-- **Planned: SSO (Phase 9).**
-  - OpenID Connect, then SAML, for Gears users.
-  - An identity provider's group claim maps to a User Group per environment (File Storage
-    decision 7). Groups made in the Studio keep working beside them.
-- **Planned: link a Ternary account by email,** once the platform guarantees verified emails.
-- **Waiting: the Ternary platform.** It's a separate product: site, portal, identity, the
-  licensing API, and billing with row-level security tenancy. Gears codes against its frozen
-  contract and `DevLicensingClient` until it exists, then swaps the stub for it. Its open
-  decisions:
-  - identity: build (OpenIddict) or buy (Auth0, Entra External ID, Clerk, Keycloak, Supabase
-    Auth);
+**Changed 2026-12-18:** Gears signs people in itself, and the Ternary platform only licenses.
+"Sign in with Ternary" goes, and so does the earlier "link a Ternary account by email".
+
+- **To check by hand: authentication** ([Authentication plan](Authentication-Plan.md); AU1–AU12
+  were built on 2026-12-18 and 2026-12-19):
+  - AU3–AU5 with Pocket ID;
+  - AU6 with FusionAuth;
+  - AU7 with Google, GitHub and Entra;
+  - AU8's `gears login` as a Pocket ID user;
+  - AU12's groups in the Studio, with a Pocket ID group mapped to one;
+  - AU9's SCIM provisioning from Pocket ID and from Entra;
+  - AU10's second factor with an authenticator app, and the break-glass setting;
+  - AU11's apps for people who aren't on the project: grants, pages open to everyone signed in,
+    forms viewers can submit, and the Apps page.
+- **Idea: passkeys** after AU10's authenticator codes.
+- **Planned: pages anyone can open without signing in** (after AU11, decision 12): which
+  components such a page may hold needs planning first.
+- **Planned, from AU11:** Record files' "Add files" for people who only view, their uploads over
+  16 MB, and app grants in project export and import.
+- **Waiting: the Ternary platform.** It's a separate product: site, portal, the licensing API,
+  and billing with row-level security tenancy. It no longer provides identity for Gears. Gears
+  codes against its frozen contract and `DevLicensingClient` until it exists, then swaps the
+  stub for it. Its open decisions:
+  - identity for the portal itself: build (OpenIddict) or buy (Auth0, Entra External ID, Clerk,
+    Keycloak, Supabase Auth);
   - billing: Stripe, or a merchant of record (Paddle, Lemon Squeezy);
   - hosting: Supabase, or Postgres on a VPS;
   - viewer caps and seat pricing.
@@ -251,7 +264,6 @@ From the [Gears plan](archive/Gears-Plan.md) (Phase 9) and the
   - rotating keys;
   - an imported certificate instead of a generated key;
   - a record of who revealed what, and when.
-- **Planned: device sign-in for `gears login`.** Today it's a pasted token only.
 
 ## 8. Projects and environments
 

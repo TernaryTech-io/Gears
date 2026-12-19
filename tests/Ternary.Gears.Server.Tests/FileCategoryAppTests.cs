@@ -32,9 +32,7 @@ public class FileCategoryAppTests
         var editor = await MemberAsync(app, owner, id, "editor@example.com", "Editor");
         var members = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/members"))).EnumerateArray()
             .ToDictionary(m => m.GetProperty("email").GetString()!, m => m.GetProperty("userId").GetString()!);
-        var groups = $"/api/projects/{id}/environments/development/groups";
-        var group = (await Ok<JsonElement>(await owner.PostAsJsonAsync(groups, new { name = "Finance" }, Json))).GetProperty("id").GetString()!;
-        await Ok<JsonElement>(await owner.PutAsync($"{groups}/{group}/members/{members["finance@example.com"]}", null));
+        await GroupAsync(owner, "Finance", members["finance@example.com"]);
 
         // A Review and an Unclassified file, through the Studio's routes.
         var studio = $"/api/projects/{id}/environments/development/files";
