@@ -57,8 +57,7 @@ public class FileExplorerExitTests
             {
                 var at = $"/api/projects/{id}/environments/{env}";
                 await Ok<JsonElement>(await owner.PutAsJsonAsync($"{at}/storages/Share/location", new { settings = new { root = roots[env] } }, Json));
-                var finance = (await Ok<JsonElement>(await owner.PostAsJsonAsync($"{at}/groups", new { name = "Finance" }, Json))).GetProperty("id").GetString()!;
-                await Ok<JsonElement>(await owner.PutAsync($"{at}/groups/{finance}/members/{members[email]}", null));
+                await EnvironmentGroupAsync(owner, id, env, "Finance", members[email]);
                 await Ok<JsonElement>(await owner.PutAsJsonAsync($"{at}/file-grants/HR", new
                 {
                     grants = new[] { new { grantee = "Finance", kind = "Group", permissions = new { see = true, add = false, change = true, move = false, delete = false, manageHolds = false } } }

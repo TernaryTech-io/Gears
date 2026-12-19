@@ -389,6 +389,33 @@ Developer or Editor; admins count too). Try to give a sixth user one.
 
 **Response:**
 
+### 6.7 Groups give roles
+**Steps:** As an admin, open Administration › Users › **Groups**. Make a group "Ops" and add a user
+who isn't on the project. In the project's Members, under **Groups with a role**, give Ops the
+Builder role.
+**Expected:**
+- The user is listed in Members as Builder, with "Builder through Ops" and no role of their own.
+- They can open the project and edit the model.
+- **Remove** isn't offered for them. Taking Ops' role away takes them off the project.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
+### 6.8 Group names per environment
+**Steps:** Make server groups "Finance" (with user A) and "Finance testers" (with user B), both
+users Editors. Limit a page to Finance (Pages › menu). In the Members page's **Groups in
+Development** card, **Map a name**: Finance → Finance testers. Switch the top bar to Production.
+**Expected:**
+- In Development, the card shows Finance as Mapped and Used, with B in it. B sees the page and A
+  doesn't.
+- In Production, Finance is the group of the same name: A sees the page, B doesn't.
+- A name a page uses that no group has is flagged with a warning.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
 ---
 
 ## 7. License

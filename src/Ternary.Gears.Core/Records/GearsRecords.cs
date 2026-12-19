@@ -445,16 +445,17 @@ public class ProjectMember : RecordBase, IGearsRecord
     public ProjectRole Role { get; set; }
 
     /// <summary>
-    /// The <see cref="IdentityProvider"/> whose group mapping made the membership, which it then
-    /// keeps in step at each sign-in (AU4); <see langword="null"/> when made by hand, which no
-    /// provider touches.
+    /// Before AU12, the <see cref="IdentityProvider"/> whose mapping made the membership (AU4).
+    /// Providers now give roles through server groups, so <c>GroupMigration</c> moves these into
+    /// groups; a membership in memory with <c>group:{id}</c> here is one a group gives.
     /// </summary>
     public string? Source { get; set; }
 }
 
 /// <summary>
-/// A User Group (File-Storage-Plan S6a): a named set of a project's members in one environment,
-/// given access to pages, models and (later) file categories. Each environment has its own.
+/// A User Group of one environment of one project, as File-Storage-Plan S6a had them. Since
+/// Authentication plan AU12 groups are the server's (<see cref="ServerGroup"/>); these are only
+/// read by <c>GroupMigration</c>, which converts them at start and then removes them.
 /// </summary>
 [DbTable("gears_groups")]
 public class GearsGroup : RecordBase, IGearsRecord
@@ -477,7 +478,7 @@ public class GearsGroup : RecordBase, IGearsRecord
     public string? Description { get; set; }
 }
 
-/// <summary>A member of a <see cref="GearsGroup"/>: a user on the group's project.</summary>
+/// <summary>A member of a <see cref="GearsGroup"/>: only read by <c>GroupMigration</c> (AU12).</summary>
 [DbTable("gears_group_members")]
 public class GearsGroupMember : RecordBase, IGearsRecord
 {
@@ -493,15 +494,90 @@ public class GearsGroupMember : RecordBase, IGearsRecord
     public string? Source { get; set; }
 }
 
+/// <summary>
+/// A group of users on the server (Authentication plan, AU12): managed by admins, filled by hand
+/// or by identity providers' mappings. Projects give groups roles (<see cref="ProjectGroupRole"/>),
+/// and each environment maps the group names its pages, models and files use to groups
+/// (<see cref="EnvironmentGroupMap"/>); a name with no map is the group of that name.
+/// </summary>
+[DbTable("gears_server_groups")]
+public class ServerGroup : RecordBase, IGearsRecord
+{
+    /// <summary>Its name, unique on the server (case aside): Finance.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>What it's for.</summary>
+    public string? Description { get; set; }
+}
+
+/// <summary>A user in a <see cref="ServerGroup"/>.</summary>
+[DbTable("gears_server_group_members")]
+public class ServerGroupMember : RecordBase, IGearsRecord
+{
+    /// <summary>The group.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key GroupId { get; set; } = Key.NewKey();
+
+    /// <summary>The user.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key UserId { get; set; } = Key.NewKey();
+
+    /// <summary>
+    /// The <see cref="IdentityProvider"/> whose mapping put them there, which keeps it in step at
+    /// each sign-in; <see langword="null"/> when added by hand, which no provider touches.
+    /// </summary>
+    public string? Source { get; set; }
+}
+
+/// <summary>A role a <see cref="ServerGroup"/>'s members have on a project (AU12).</summary>
+[DbTable("gears_project_groups")]
+public class ProjectGroupRole : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The group.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key GroupId { get; set; } = Key.NewKey();
+
+    /// <summary>The role.</summary>
+    public ProjectRole Role { get; set; }
+}
+
+/// <summary>
+/// A group name an environment's pages, models and files use, mapped to a <see cref="ServerGroup"/>
+/// (AU12). A name can map to several groups; one with no map is the group of the same name.
+/// </summary>
+[DbTable("gears_environment_groups")]
+public class EnvironmentGroupMap : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    [DbIndex(GroupId = 1)]
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    [DbIndex(GroupId = 1)]
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The name the project uses: Finance.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The server group it stands for here.</summary>
+    public Key GroupId { get; set; } = Key.NewKey();
+}
+
 /// <summary>What a <see cref="GroupMapping"/> gives.</summary>
 public enum GroupMappingTarget
 {
     /// <summary>Instance admin.</summary>
     Admin,
-    /// <summary>A role on a project.</summary>
+    /// <summary>A role on a project: before AU12, converted by <c>GroupMigration</c> into a server group with that role.</summary>
     ProjectRole,
-    /// <summary>A User Group in one of a project's environments (and at least Viewer on the project).</summary>
-    UserGroup
+    /// <summary>A User Group of one environment: before AU12, converted by <c>GroupMigration</c>.</summary>
+    UserGroup,
+    /// <summary>Membership of a <see cref="ServerGroup"/> (AU12).</summary>
+    Group
 }
 
 /// <summary>
@@ -529,6 +605,9 @@ public class GroupMapping : RecordBase, IGearsRecord
 
     /// <summary>The <see cref="GearsGroup"/>, for <see cref="GroupMappingTarget.UserGroup"/>.</summary>
     public string? UserGroupId { get; set; }
+
+    /// <summary>The <see cref="ServerGroup"/>, for <see cref="GroupMappingTarget.Group"/>.</summary>
+    public string? GroupId { get; set; }
 }
 
 /// <summary>A Gears project: one model library, its repository and environments.</summary>

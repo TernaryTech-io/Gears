@@ -42,13 +42,9 @@ public class GroupsExitTests
         var members = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/members"))).EnumerateArray()
             .ToDictionary(m => m.GetProperty("email").GetString()!, m => m.GetProperty("userId").GetString()!);
 
-        // Finance in each environment: Alice in Development's, Bob in Testing's.
+        // Finance in each environment, mapped to a server group of its own (AU12): Alice in Development's, Bob in Testing's.
         foreach (var (env, email) in new[] { ("development", "alice@example.com"), ("testing", "bob@example.com") })
-        {
-            var groups = $"/api/projects/{id}/environments/{env}/groups";
-            var finance = (await Ok<JsonElement>(await owner.PostAsJsonAsync(groups, new { name = "Finance" }, Json))).GetProperty("id").GetString()!;
-            await Ok<JsonElement>(await owner.PutAsync($"{groups}/{finance}/members/{members[email]}", null));
-        }
+            await EnvironmentGroupAsync(owner, id, env, "Finance", members[email]);
 
         // Two pages reading the entries; the menu limits Ledger to Finance.
         object Page(string name) => new

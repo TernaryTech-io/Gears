@@ -63,6 +63,7 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<SessionService>();
         services.TryAddSingleton<IdentityProviderService>();
         services.TryAddSingleton<GroupMappingService>();
+        services.TryAddSingleton<GroupMigration>();
         services.TryAddSingleton<ExternalSignIn>();
         services.TryAddSingleton<AccessTokenService>();
         services.TryAddSingleton<ProjectService>();

@@ -153,11 +153,9 @@ internal static class ResourceEndpoints
         projects.MapGet("/{id}/members", (string id, ProjectService projectService, UserService users, HttpContext context) =>
         {
             var everyone = users.List().ToDictionary(u => u.Id.ToString());
-            var providers = context.RequestServices.GetRequiredService<IdentityProviderService>().List().ToDictionary(p => p.Id.ToString(), p => p.Name);
             return Results.Ok(projectService.ListMembers(context.CurrentUser(), ParseKey(id, "project"))
                 .Where(m => everyone.ContainsKey(m.UserId.ToString()))
-                .Select(m => new MemberDto(m.UserId.ToString(), everyone[m.UserId.ToString()].Email, everyone[m.UserId.ToString()].Name, m.Role,
-                    m.Source is { } source ? providers.GetValueOrDefault(source) : null))
+                .Select(m => new MemberDto(m.UserId.ToString(), everyone[m.UserId.ToString()].Email, everyone[m.UserId.ToString()].Name, m.Role, m.Direct, m.Via))
                 .OrderByDescending(m => m.Role).ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase));
         });
 
@@ -165,7 +163,7 @@ internal static class ResourceEndpoints
         {
             var member = service.SetMember(context.CurrentUser(), ParseKey(id, "project"), ParseKey(userId, "user"), request.Role);
             var user = users.Get(member.UserId);
-            return Results.Ok(new MemberDto(user.Id.ToString(), user.Email, user.Name, member.Role));
+            return Results.Ok(new MemberDto(user.Id.ToString(), user.Email, user.Name, member.Role, member.Role));
         });
 
         projects.MapDelete("/{id}/members/{userId}", (string id, string userId, ProjectService service, HttpContext context) =>
@@ -174,24 +172,80 @@ internal static class ResourceEndpoints
             return Results.NoContent();
         });
 
-        // User Groups, per environment (File-Storage-Plan S6a): anyone on the project sees them; Owners manage them.
-        var groups = projects.MapGroup("/{id}/environments/{kind}/groups");
-        groups.MapGet("", (string id, string kind, GroupService service, HttpContext context) =>
-            Results.Ok(service.List(context.CurrentUser(), ParseKey(id, "project"), Slug(kind))));
-        groups.MapPost("", (string id, string kind, GroupRequest request, GroupService service, HttpContext context) =>
-            Results.Ok(service.Add(context.CurrentUser(), ParseKey(id, "project"), Slug(kind), request.Name, request.Description)));
-        groups.MapPut("/{groupId}", (string id, string kind, string groupId, GroupRequest request, GroupService service, HttpContext context) =>
-            Results.Ok(service.Update(context.CurrentUser(), ParseKey(id, "project"), Slug(kind), ParseKey(groupId, "group"), request.Name, request.Description)));
-        groups.MapDelete("/{groupId}", (string id, string kind, string groupId, GroupService service, HttpContext context) =>
+        // Server groups' roles on the project (Authentication plan, AU12): anyone on it sees them; Owners set them.
+        projects.MapGet("/{id}/groups", (string id, ProjectService service, HttpContext context) =>
+            Results.Ok(service.GroupRoles(context.CurrentUser(), ParseKey(id, "project"))));
+        projects.MapPut("/{id}/groups/{groupId}", (string id, string groupId, GroupRoleRequest request, ProjectService service, HttpContext context) =>
+            Results.Ok(service.SetGroupRole(context.CurrentUser(), ParseKey(id, "project"), ParseKey(groupId, "group"), request.Role)));
+        projects.MapDelete("/{id}/groups/{groupId}", (string id, string groupId, ProjectService service, HttpContext context) =>
         {
-            service.Delete(context.CurrentUser(), ParseKey(id, "project"), Slug(kind), ParseKey(groupId, "group"));
+            service.RemoveGroupRole(context.CurrentUser(), ParseKey(id, "project"), ParseKey(groupId, "group"));
             return Results.NoContent();
         });
-        groups.MapPut("/{groupId}/members/{userId}", (string id, string kind, string groupId, string userId, GroupService service, HttpContext context) =>
-            Results.Ok(service.AddMember(context.CurrentUser(), ParseKey(id, "project"), Slug(kind), ParseKey(groupId, "group"), ParseKey(userId, "user"))));
-        groups.MapDelete("/{groupId}/members/{userId}", (string id, string kind, string groupId, string userId, GroupService service, HttpContext context) =>
-            Results.Ok(service.RemoveMember(context.CurrentUser(), ParseKey(id, "project"), Slug(kind), ParseKey(groupId, "group"), ParseKey(userId, "user"))));
+
+        // An environment's group names (AU12): what each stands for there. Anyone on the project
+        // sees them, with the names its pages, models and files use; Owners map them.
+        var groups = projects.MapGroup("/{id}/environments/{kind}/groups");
+        groups.MapGet("", async (string id, string kind, GroupService service, ProjectService projectService, HttpContext context, CancellationToken token) =>
+        {
+            var user = context.CurrentUser();
+            var access = projectService.Get(user, ParseKey(id, "project"));
+            var slug = Slug(kind);
+            var names = service.InEnvironment(user, access.Project.Id, slug);
+            var used = await UsedGroupNamesAsync(access.Project, slug, context, token);
+            return Results.Ok(names.Select(n => new EnvironmentGroupDto(n.Name, n.Mapped, n.Groups, n.Members, used.Contains(n.Name)))
+                .Concat(used.Where(u => !names.Any(n => string.Equals(n.Name, u, StringComparison.OrdinalIgnoreCase)))
+                    .Select(u => new EnvironmentGroupDto(u, false, [], [], true)))
+                .OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase));
+        });
+        groups.MapPut("/{name}", (string id, string kind, string name, GroupMapRequest request, GroupService service, HttpContext context) =>
+            Results.Ok(service.Map(context.CurrentUser(), ParseKey(id, "project"), Slug(kind), name, [.. request.GroupIds.Select(g => ParseKey(g, "group"))])));
+        groups.MapDelete("/{name}", (string id, string kind, string name, GroupService service, HttpContext context) =>
+        {
+            service.Unmap(context.CurrentUser(), ParseKey(id, "project"), Slug(kind), name);
+            return Results.NoContent();
+        });
         return api;
+    }
+
+    /// <summary>
+    /// <c>/api/groups</c>: the server's groups (Authentication plan, AU12). Admins manage them and
+    /// who's in them; anyone signed in can list their names, for project Owners to pick from.
+    /// </summary>
+    public static RouteGroupBuilder MapGroupEndpoints(this RouteGroupBuilder api)
+    {
+        var groups = api.MapGroup("/groups").RequireAuthorization();
+        groups.MapGet("", (GroupService service, HttpContext context) => Results.Ok(service.List(context.CurrentUser())));
+        groups.MapGet("/names", (GroupService service) => Results.Ok(service.Names()));
+        groups.MapPost("", (GroupRequest request, GroupService service, HttpContext context) =>
+            Results.Ok(service.Add(context.CurrentUser(), request.Name, request.Description)));
+        groups.MapPut("/{groupId}", (string groupId, GroupRequest request, GroupService service, HttpContext context) =>
+            Results.Ok(service.Update(context.CurrentUser(), ParseKey(groupId, "group"), request.Name, request.Description)));
+        groups.MapDelete("/{groupId}", (string groupId, GroupService service, HttpContext context) =>
+        {
+            service.Delete(context.CurrentUser(), ParseKey(groupId, "group"));
+            return Results.NoContent();
+        });
+        groups.MapPut("/{groupId}/members/{userId}", (string groupId, string userId, GroupService service, HttpContext context) =>
+            Results.Ok(service.AddMember(context.CurrentUser(), ParseKey(groupId, "group"), ParseKey(userId, "user"))));
+        groups.MapDelete("/{groupId}/members/{userId}", (string groupId, string userId, GroupService service, HttpContext context) =>
+            Results.Ok(service.RemoveMember(context.CurrentUser(), ParseKey(groupId, "group"), ParseKey(userId, "user"))));
+        return api;
+    }
+
+    /// <summary>The group names an environment's pages, models and file categories use (AU12), case aside.</summary>
+    private static async Task<HashSet<string>> UsedGroupNamesAsync(GearsProject project, EnvironmentSlug slug, HttpContext context, CancellationToken token)
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var services = context.RequestServices;
+        var navigation = await services.GetRequiredService<Views.AppBuilderService>().NavigationAsync(project, slug, token);
+        used.UnionWith(navigation.Access.Values.SelectMany(g => g));
+        var models = await services.GetRequiredService<ApiBuilder.ModelAccessService>().InAsync(project, slug, token);
+        used.UnionWith(models.Models.Values.SelectMany(g => g.Keys));
+        var files = await services.GetRequiredService<Files.FileGrantService>().ListAsync(project, slug, token);
+        used.UnionWith(files.Categories.SelectMany(c => c.Grants).Where(g => g.Kind == Files.GranteeKind.Group).Select(g => g.Grantee));
+        used.RemoveWhere(n => !GroupService.IsName(n));
+        return used;
     }
 
     /// <summary><c>/api/license</c>: the license and usage; admins refresh it or upload an offline file.</summary>

@@ -323,7 +323,7 @@ renamed login still finds the same user.
 - Left to decide here: whether an environment can let in any signed-in user of a provider,
   without a mapping (a "public to the organization" app).
 
-### AU12: Groups on the server (next)
+### AU12: Groups on the server
 
 Asked for by the user on 2026-12-19, after trying AU4. Today User Groups belong to one
 environment of one project, and a provider's mappings reach into projects from Settings ›
@@ -381,7 +381,7 @@ section, and projects only map them. Decided the same day (decision 10).
 - AU2 before AU5.
 - AU3 before AU4, AU6, AU7 and AU8. AU4 and AU5 are independent of each other.
 - AU6 (SAML) after AU4, so it reuses the mappings.
-- AU12 next (asked for 2026-12-19), before AU9 (SCIM fills server groups) and AU11 (apps for
+- AU12 (asked for and built 2026-12-19), before AU9 (SCIM fills server groups) and AU11 (apps for
   non-members reuse the groups).
 - AU9 to AU11 are later.
 
@@ -442,7 +442,7 @@ section, and projects only map them. Decided the same day (decision 10).
 | AU9 | SCIM provisioning | later |
 | AU10 | A second factor for passwords | later |
 | AU11 | App sign-in for non-members | later |
-| AU12 | Groups on the server | planned, next (decided 2026-12-19) |
+| AU12 | Groups on the server | built, 2026-12-19 (see the log). Trying it in the Studio by hand is still to do |
 
 ## Log
 
@@ -952,3 +952,77 @@ section, and projects only map them. Decided the same day (decision 10).
       `Gears:StudioUrl`. That's `http://localhost:5173` in `appsettings.Development.json`, and
       otherwise the public address. The device code's address uses it too.
     - An older server without it gets `{server}/cli/authorize`.
+
+### AU12: groups on the server (built 2026-12-19)
+
+- **Records.** New tables, so nothing old is changed in place:
+  - `ServerGroup` (name, description). Names are unique on the server, case aside: letters,
+    digits, spaces, `_` and `-`, up to 50.
+  - `ServerGroupMember` (group, user, `Source`). `Source` is the provider that put them there,
+    or null when put there by hand.
+  - `ProjectGroupRole` (project, group, role) and `EnvironmentGroupMap` (project, environment,
+    name, group).
+  - `GearsGroup` and `GearsGroupMember` are now only read by the migration.
+- **Roles through groups.** `Memberships.Effective` is a project's members by hand plus one per
+  group role and group member. A user's role is the highest of them.
+  - Seats, project lists, role checks and the members list all go through it.
+  - Owners give groups roles; adding someone to a group checks the seat they'd gain.
+  - A project keeps an Owner by hand or through a group: removing the group's role, a member
+    from the group, or the group itself is refused when it would leave none.
+  - Removing someone who's on a project only through a group is refused (409): change the
+    group's role or who's in it.
+- **Group names per environment.** `GroupService.GroupsOf` gives a user's names in an
+  environment, which every access check already used:
+  - each name an environment maps to groups the user is in;
+  - and the name of each of the user's own groups, unless a map takes that name.
+  - So by default a page limited to `Finance` is the `Finance` group's everywhere. An app is
+    also told the names of all the groups its caller is in. They are names only, not who's in
+    them.
+  - Mapping a name to no groups means nobody, even if a group has the name. It's kept as a map
+    to a group id that doesn't exist.
+  - The environment's list flags the names the project's pages, models and file grants use
+    that nothing stands for.
+- **Provider mappings** give `Admin` or `Group` (a server group) only. The `ProjectRole` and
+  `UserGroup` targets are refused now.
+  - At each sign-in the provider's memberships follow its groups. Joining a group checks the
+    seat its roles need, and is skipped with a reason in the sign-in log when there's none.
+  - Leaving a group is skipped when it would leave a project without an Owner.
+  - Adding someone to a group by hand makes a provider's membership yours. Removing the
+    provider keeps its memberships, as given by hand.
+- **Migration** (`GroupMigration`, at each start; nothing to do once done):
+  - Each per-environment group becomes a server group with its members and their sources,
+    and its environment maps its old name to it.
+  - Names that clash take their place, e.g. "Finance Shop Production". The plan's
+    "Finance (Shop, Production)" isn't a valid name; brackets and commas aren't allowed.
+  - Each provider group with `ProjectRole` mappings becomes one server group, named
+    "{provider} {group}" (e.g. "Pocket ID eng ops"), with each mapping's role on its project.
+  - `UserGroup` mappings point at the converted group.
+  - Members a provider had given a project role move into that group, keeping the provider
+    as source. Where no group gives the same role, the highest one does.
+- **Endpoints:**
+  - `GET/POST/PUT/DELETE /api/groups[/{id}]` and `PUT/DELETE /api/groups/{id}/members/{user}`
+    are for admins. `GET /api/groups/names` is for anyone signed in.
+  - `GET/PUT/DELETE /api/projects/{id}/groups[/{group}]` lists, gives and takes away roles.
+  - `GET/PUT/DELETE /api/projects/{id}/environments/{env}/groups[/{name}]` reads and sets the
+    maps.
+  - Members now have `direct` (the role by hand) and `via` (the groups that give one), not
+    `source`.
+- **Studio:**
+  - Administration › Users has a Groups tab: members with a link badge for a provider's, roles
+    on projects, make, rename and delete.
+  - A project's Members page has a "Groups with a role" card. Each member's own role shows next
+    to "Builder through Ops".
+  - The environment's Groups card maps names and flags the unmatched ones.
+  - The provider's mappings choose a Gears group or make one for it.
+  - The import wizard has admins make the missing groups.
+- **Tests:**
+  - `GroupTests`, rewritten: server groups for admins only; maps and the same-name default;
+    roles through groups with seats and Owners; the migration and running it twice.
+  - `SsoMappingTests`, rewritten for groups.
+  - Every test that made per-environment groups now makes server groups, or maps a name per
+    environment where its members differ.
+- **Not done:** the user's own page doesn't list their groups yet. Export and import still
+  carry only group names, which the same-name default now resolves.
+- **Also fixed:** `gears login` picked a free port and then bound it, so something else could
+  take it in between. Under the full test suite it did. It now tries another port.
+

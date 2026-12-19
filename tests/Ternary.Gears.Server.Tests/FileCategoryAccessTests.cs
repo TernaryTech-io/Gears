@@ -37,9 +37,7 @@ public class FileCategoryAccessTests
         var builder = await MemberAsync(app, owner, id, "builder@example.com", "Builder");
         var members = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/members"))).EnumerateArray()
             .ToDictionary(m => m.GetProperty("email").GetString()!, m => m.GetProperty("userId").GetString()!);
-        var groups = $"/api/projects/{id}/environments/development/groups";
-        var group = (await Ok<JsonElement>(await owner.PostAsJsonAsync(groups, new { name = "Finance" }, Json))).GetProperty("id").GetString()!;
-        await Ok<JsonElement>(await owner.PutAsync($"{groups}/{group}/members/{members["finance@example.com"]}", null));
+        await GroupAsync(owner, "Finance", members["finance@example.com"]);
 
         // Files of each kind, classified by the owner.
         var files = $"/api/projects/{id}/environments/development/files";

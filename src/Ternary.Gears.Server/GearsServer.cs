@@ -145,6 +145,10 @@ public static class GearsServer
         var server = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<GearsServerOptions>>().Value;
         // Each enabled identity provider becomes a sign-in scheme (AU3), and follows its changes.
         app.Services.GetRequiredService<IdentityProviderSchemes>().Sync();
+        // Groups on the server (AU12): per-environment groups and the mappings to them convert once.
+        if (app.Services.GetRequiredService<Users.GroupMigration>().Run() is { Any: true } converted)
+            app.Logger.LogWarning("Groups are now the server's: {Groups} environment group(s), {Mappings} provider mapping(s) and {Memberships} provider-given project role(s) were converted. See Administration › Users › Groups.",
+                converted.Groups, converted.Mappings, converted.Memberships);
         if (app.Services.GetRequiredService<Users.UserService>().EnsureBreakGlass() is > 0 and var marked)
             app.Logger.LogWarning("{Count} admin(s) with a password became break-glass admins, who always sign in with a password. Change it on the Users page.", marked);
 
@@ -205,6 +209,7 @@ public static class GearsServer
         api.MapAuthEndpoints();
         api.MapSsoEndpoints();
         api.MapUserEndpoints();
+        api.MapGroupEndpoints();
         api.MapTokenEndpoints();
         api.MapCliEndpoints();
         api.MapProjectEndpoints();

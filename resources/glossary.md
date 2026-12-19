@@ -325,7 +325,7 @@ What a member may do in an environment. The roles are predefined: Viewer, Editor
 
 ### User Group
 
-A named set of members in an environment. It's made in the Studio, or comes from the identity provider's groups once SSO is built (Phase 9). A group is given roles or permissions: models, pages, saved queries and file categories. A member's access is their own role, plus what their groups give them. It's distinct from a role: roles are fixed by Gears, while groups are defined by the organization, possibly outside Gears. Built in File-Storage-Plan S6a (2026-11-24): per environment, on the Members page; pages and models can be limited to groups.
+A named set of users on the server (Administration › Users › Groups), filled by hand or by an identity provider's group mapping. Projects give groups roles, and a member's role is the highest of their own and their groups'. Pages, models, saved queries and file categories are limited to groups by name; each environment can map a name to other groups, and a name it doesn't map is the group of the same name. It's distinct from a role: roles are fixed by Gears, while groups are defined by the organization, possibly outside Gears. Built per environment in File-Storage-Plan S6a (2026-11-24); moved to the server in Authentication plan AU12 (2026-12-19).
 
 # Automation
 

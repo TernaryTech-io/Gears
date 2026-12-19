@@ -45,9 +45,8 @@ public sealed record SamlMetadataDto(
 
 public sealed record SamlMetadataRequest(string? Url, string? Xml);
 
-/// <summary>A row of a provider's mapping table, with the names of what it gives (null when it's gone).</summary>
-public sealed record GroupMappingDto(string Id, string Group, GroupMappingTarget Target, string? ProjectId, string? ProjectName, ProjectRole? Role,
-    string? UserGroupId, string? UserGroupName, string? Environment);
+/// <summary>A row of a provider's mapping table: instance admin, or a server group (its name null when it's gone).</summary>
+public sealed record GroupMappingDto(string Id, string Group, GroupMappingTarget Target, string? GroupId, string? GroupName);
 
 /// <summary>What an issuer's discovery document says, and what Gears needs that it lacks.</summary>
 public sealed record DiscoveryDto(
@@ -380,14 +379,9 @@ internal static class SsoEndpoints
     private static IReadOnlyList<GroupMappingDto> MappingsOf(Key providerId, HttpContext context)
     {
         var db = context.RequestServices.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>();
-        var projects = db.Find<GearsProject>(q => q.ToList()).ToDictionary(p => p.Id.ToString(), p => p.Name);
-        var groups = db.Find<GearsGroup>(q => q.ToList()).ToDictionary(g => g.Id.ToString());
-        return [.. context.RequestServices.GetRequiredService<GroupMappingService>().List(providerId).Select(m =>
-        {
-            var group = m.UserGroupId is { } g ? groups.GetValueOrDefault(g) : null;
-            return new GroupMappingDto(m.Id.ToString(), m.Group, m.Target, m.ProjectId, m.ProjectId is { } p ? projects.GetValueOrDefault(p) : null,
-                m.Target == GroupMappingTarget.ProjectRole ? m.Role : null, m.UserGroupId, group?.Name, group?.Environment);
-        })];
+        var groups = db.Find<ServerGroup>(q => q.ToList()).ToDictionary(g => g.Id.ToString(), g => g.Name);
+        return [.. context.RequestServices.GetRequiredService<GroupMappingService>().List(providerId)
+            .Select(m => new GroupMappingDto(m.Id.ToString(), m.Group, m.Target, m.GroupId, m.GroupId is { } g ? groups.GetValueOrDefault(g) : null))];
     }
 
     private static string PublicBase(HttpContext context) => IdentityProviderSchemes.PublicBase(context);

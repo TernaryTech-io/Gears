@@ -95,6 +95,36 @@ public sealed class GearsApp(Edition edition = Edition.Community, Action<IServic
         return client;
     }
 
+    /// <summary>A server group (AU12) by name, made if there's none, with these users put in it. Admins only.</summary>
+    /// <returns>The group's id.</returns>
+    public static async Task<string> GroupAsync(HttpClient admin, string name, params string[] userIds)
+    {
+        var all = await Ok<JsonElement>(await admin.GetAsync("/api/groups"));
+        var found = all.EnumerateArray().FirstOrDefault(g => string.Equals(g.GetProperty("name").GetString(), name, StringComparison.OrdinalIgnoreCase));
+        var id = found.ValueKind == JsonValueKind.Object
+            ? found.GetProperty("id").GetString()!
+            : (await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/groups", new { name }, Json))).GetProperty("id").GetString()!;
+        foreach (var user in userIds)
+            await Ok<JsonElement>(await admin.PutAsync($"/api/groups/{id}/members/{user}", null));
+        return id;
+    }
+
+    /// <summary>Maps a group name in an environment to server groups (none: nobody).</summary>
+    public static async Task<JsonElement> MapGroupAsync(HttpClient owner, string projectId, string environment, string name, params string[] groupIds)
+        => await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{projectId}/environments/{environment}/groups/{Uri.EscapeDataString(name)}", new { groupIds }, Json));
+
+    /// <summary>
+    /// <paramref name="name"/> in one environment only, as a group of its own ("Finance testing")
+    /// with these users: how a test gives each environment its own members (AU12).
+    /// </summary>
+    /// <returns>The server group's id.</returns>
+    public static async Task<string> EnvironmentGroupAsync(HttpClient admin, string projectId, string environment, string name, params string[] userIds)
+    {
+        var id = await GroupAsync(admin, $"{name} {environment}", userIds);
+        await MapGroupAsync(admin, projectId, environment, name, id);
+        return id;
+    }
+
     /// <summary>Waits up to three minutes for <paramref name="condition"/>.</summary>
     public static async Task WaitForAsync(Func<Task<bool>> condition)
     {

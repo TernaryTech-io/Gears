@@ -79,7 +79,7 @@ public partial class SsoTests
         Assert.Contains(await Ok<JsonElement>(await new Browser(app).GetAsync("/api/auth/providers")) is var choices ? choices.GetProperty("providers").EnumerateArray() : default,
             p => p.GetProperty("slug").GetString() == SamlSlug);
         var shop = await ProjectAsync(admin, "Shop");
-        await MapAsync(admin, provider.GetProperty("id").GetString()!, new { group = "builders", target = "ProjectRole", projectId = shop, role = "Builder" });
+        await MapToRoleAsync(admin, provider.GetProperty("id").GetString()!, "builders", shop, "Builder");
 
         // Gears signs its request, asks for a persistent NameID, and sends the answer back to its ACS.
         var browser = new Browser(app);

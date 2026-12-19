@@ -45,8 +45,7 @@ public class FileViewerExitTests
             var anyone = app.CreateClient();
             var members = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/members"))).EnumerateArray()
                 .ToDictionary(m => m.GetProperty("email").GetString()!, m => m.GetProperty("userId").GetString()!);
-            var group = (await Ok<JsonElement>(await owner.PostAsJsonAsync($"{env}/groups", new { name = "Finance" }, Json))).GetProperty("id").GetString()!;
-            await Ok<JsonElement>(await owner.PutAsync($"{env}/groups/{group}/members/{members["finance@example.com"]}", null));
+            var group = await GroupAsync(owner, "Finance", members["finance@example.com"]);
             await Ok<JsonElement>(await owner.PutAsJsonAsync($"{env}/file-grants/HR", new
             {
                 grants = new[] { new { grantee = "Finance", kind = "Group", permissions = new { see = true, add = true, change = true, move = false, delete = false, manageHolds = false } } }
@@ -111,7 +110,7 @@ public class FileViewerExitTests
             Assert.Equal("# Review\n\nOn track.", await anyone.GetStringAsync($"/api/shares/{reviewPublic}/content"));
             // Finance leaves the group: their public link to HR's file stops; one to a file they still see doesn't.
             var receiptPublic = await ShareAsync(finance, receipt, true, 30);
-            Assert.True((await owner.DeleteAsync($"{env}/groups/{group}/members/{members["finance@example.com"]}")).IsSuccessStatusCode);
+            Assert.True((await owner.DeleteAsync($"/api/groups/{group}/members/{members["finance@example.com"]}")).IsSuccessStatusCode);
             await Gone(await anyone.GetAsync($"/api/shares/{reviewPublic}"));
             Assert.Equal("Taxi 12.50", await anyone.GetStringAsync($"/api/shares/{receiptPublic}/content"));
 

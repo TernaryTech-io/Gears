@@ -8,8 +8,31 @@ namespace Ternary.Gears.Projects;
 /// <summary>A project and the caller's role on it.</summary>
 public sealed record ProjectAccess(GearsProject Project, ProjectRole Role);
 
+/// <summary>A group that gives a project member a role.</summary>
+/// <param name="GroupId">The server group.</param>
+/// <param name="Name">Its name.</param>
+/// <param name="Role">The role it gives.</param>
+public sealed record MemberVia(string GroupId, string Name, ProjectRole Role);
+
+/// <summary>Someone on a project: their highest role, the one given them by hand, and the groups that give one.</summary>
+/// <param name="UserId">The user.</param>
+/// <param name="Role">Their role: the highest they have.</param>
+/// <param name="Direct">The role given them by hand, or <see langword="null"/> when only groups give one.</param>
+/// <param name="Via">The groups that give them a role.</param>
+public sealed record MemberView(Key UserId, ProjectRole Role, ProjectRole? Direct, IReadOnlyList<MemberVia> Via);
+
+/// <summary>A server group's role on a project (AU12).</summary>
+/// <param name="GroupId">The group.</param>
+/// <param name="Name">Its name.</param>
+/// <param name="Role">The role its members have.</param>
+/// <param name="Members">How many members it has.</param>
+public sealed record GroupRoleView(string GroupId, string Name, ProjectRole Role, int Members);
+
 /// <summary>Projects and their members, within the license's project and seat limits.</summary>
-/// <remarks>Instance admins act as Owner on every project.</remarks>
+/// <remarks>
+/// Instance admins act as Owner on every project. Members are users given a role by hand, and the
+/// members of server groups given one (Authentication plan, AU12); a user's role is the highest.
+/// </remarks>
 public sealed class ProjectService(
     IDataSourceProvider<IGearsRecord, Key> db,
     LicenseService licenses,
@@ -178,21 +201,17 @@ public sealed class ProjectService(
         environments.DeleteAll(project);
         files.DeleteAll(project);
         loads.UnloadAll(project);
-        var memberships = Members().Where(m => m.ProjectId == project.Id).ToList();
+        var memberships = db.Find<ProjectMember>(q => q.ToList()).Where(m => m.ProjectId == project.Id).ToList();
         if (memberships.Count > 0)
             db.Delete<ProjectMember>(memberships);
-        // Identity providers' mappings to it (AU4).
         var projectKey = project.Id.ToString();
-        var mappings = db.Find<GroupMapping>(q => q.Where(m => m.ProjectId == projectKey).ToList()).ToList();
-        if (mappings.Count > 0)
-            db.Delete<GroupMapping>(mappings);
-        // Its User Groups, in every environment, and their members.
-        var groups = db.Find<GearsGroup>(q => q.ToList()).Where(g => g.ProjectId == project.Id).ToList();
-        var inGroups = db.Find<GearsGroupMember>(q => q.ToList()).Where(m => groups.Any(g => g.Id == m.GroupId)).ToList();
-        if (inGroups.Count > 0)
-            db.Delete<GearsGroupMember>(inGroups);
-        if (groups.Count > 0)
-            db.Delete<GearsGroup>(groups);
+        // The roles it gives groups, and its environments' group names (AU12); the groups stay.
+        var groupRoles = db.Find<ProjectGroupRole>(q => q.ToList()).Where(r => r.ProjectId == project.Id).ToList();
+        if (groupRoles.Count > 0)
+            db.Delete<ProjectGroupRole>(groupRoles);
+        var names = db.Find<EnvironmentGroupMap>(q => q.ToList()).Where(m => m.ProjectId == project.Id).ToList();
+        if (names.Count > 0)
+            db.Delete<EnvironmentGroupMap>(names);
         var queries = db.Find<SavedQuery>(q => q.ToList()).Where(q => q.ProjectId == project.Id).ToList();
         if (queries.Count > 0)
             db.Delete<SavedQuery>(queries);
@@ -222,11 +241,88 @@ public sealed class ProjectService(
     /// <summary>A user's role on a project, or <see langword="null"/> when they're not on it.</summary>
     public ProjectRole? RoleOf(GearsUser user, Key projectId) => RoleOf(user, projectId, Members());
 
-    /// <summary>A project's members. Anyone on the project can see them.</summary>
-    public IReadOnlyList<ProjectMember> ListMembers(GearsUser user, Key projectId)
+    /// <summary>
+    /// A project's members, by hand or through groups, with where their role comes from. Anyone
+    /// on the project can see them.
+    /// </summary>
+    public IReadOnlyList<MemberView> ListMembers(GearsUser user, Key projectId)
     {
         var project = Get(user, projectId).Project;
-        return [.. Members().Where(m => m.ProjectId == project.Id)];
+        var groups = db.Find<ServerGroup>(q => q.ToList()).ToDictionary(g => g.Id.ToString());
+        return [.. Members().Where(m => m.ProjectId == project.Id).GroupBy(m => m.UserId.ToString()).Select(each =>
+        {
+            var direct = each.FirstOrDefault(m => !Memberships.ThroughGroup(m));
+            var via = each.Where(Memberships.ThroughGroup)
+                .Select(m => (Id: m.Source![Memberships.GroupSource.Length..], m.Role))
+                .Where(v => groups.ContainsKey(v.Id))
+                .Select(v => new MemberVia(v.Id, groups[v.Id].Name, v.Role))
+                .OrderByDescending(v => v.Role).ThenBy(v => v.Name, StringComparer.OrdinalIgnoreCase);
+            return new MemberView(each.First().UserId, each.Max(m => m.Role), direct?.Role, [.. via]);
+        })];
+    }
+
+    /// <summary>The server groups that have a role on the project. Anyone on the project can see them.</summary>
+    public IReadOnlyList<GroupRoleView> GroupRoles(GearsUser user, Key projectId)
+    {
+        var project = Get(user, projectId).Project;
+        var groups = db.Find<ServerGroup>(q => q.ToList()).ToDictionary(g => g.Id.ToString());
+        var members = db.Find<ServerGroupMember>(q => q.ToList()).ToLookup(m => m.GroupId.ToString());
+        return [.. db.Find<ProjectGroupRole>(q => q.ToList()).Where(r => r.ProjectId == project.Id && groups.ContainsKey(r.GroupId.ToString()))
+            .Select(r => new GroupRoleView(r.GroupId.ToString(), groups[r.GroupId.ToString()].Name, r.Role, members[r.GroupId.ToString()].Count()))
+            .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>
+    /// Gives a server group a role on the project, or changes it. Owners only. Its members who gain
+    /// a seat need free ones, and the project keeps an Owner.
+    /// </summary>
+    /// <exception cref="GearsException">Not allowed, no such group, no free seats, or it would leave no Owner.</exception>
+    public GroupRoleView SetGroupRole(GearsUser caller, Key projectId, Key groupId, ProjectRole role)
+    {
+        licenses.EnsureWritable();
+        var project = Get(caller, projectId, ProjectRole.Owner).Project;
+        var group = db.Find<ServerGroup>(q => q.FirstOrDefault(g => g.Id == groupId))
+            ?? throw new GearsException(GearsError.NotFound, "No such group.");
+        if (!Enum.IsDefined(role))
+            throw new GearsException(GearsError.Validation, "Choose the role it gives.");
+        var roles = db.Find<ProjectGroupRole>(q => q.ToList()).ToList();
+        var existing = roles.FirstOrDefault(r => r.ProjectId == project.Id && r.GroupId == group.Id);
+        var wanted = new ProjectGroupRole { ProjectId = project.Id, GroupId = group.Id, Role = role };
+        EnsureGroupChange(project, roles, existing is null ? [.. roles, wanted] : [.. roles.Where(r => r != existing), wanted]);
+        if (existing is null)
+            db.Insert(wanted);
+        else
+        {
+            existing.Role = role;
+            db.Update(existing);
+        }
+        return GroupRoles(caller, project.Id).First(r => r.GroupId == group.Id.ToString());
+    }
+
+    /// <summary>Takes a group's role on the project away. Owners only, keeping an Owner.</summary>
+    /// <exception cref="GearsException">Not allowed, the group has no role here, or it would leave no Owner.</exception>
+    public void RemoveGroupRole(GearsUser caller, Key projectId, Key groupId)
+    {
+        licenses.EnsureWritable();
+        var project = Get(caller, projectId, ProjectRole.Owner).Project;
+        var roles = db.Find<ProjectGroupRole>(q => q.ToList()).ToList();
+        var existing = roles.FirstOrDefault(r => r.ProjectId == project.Id && r.GroupId == groupId)
+            ?? throw new GearsException(GearsError.NotFound, "That group has no role on this project.");
+        EnsureGroupChange(project, roles, [.. roles.Where(r => r != existing)]);
+        db.Delete(existing);
+    }
+
+    /// <summary>Seats for whoever gains one, and an Owner left, when the group roles change to <paramref name="after"/>.</summary>
+    private void EnsureGroupChange(GearsProject project, List<ProjectGroupRole> before, List<ProjectGroupRole> after)
+    {
+        var direct = db.Find<ProjectMember>(q => q.ToList()).ToList();
+        var groupMembers = db.Find<ServerGroupMember>(q => q.ToList()).ToList();
+        List<ProjectMember> was = [.. direct, .. Memberships.Through(before, groupMembers)];
+        List<ProjectMember> will = [.. direct, .. Memberships.Through(after, groupMembers)];
+        if (Memberships.HasOwner(project.Id, was) && !Memberships.HasOwner(project.Id, will))
+            throw new GearsException(GearsError.Conflict, "A project needs at least one Owner. Make someone else Owner first.");
+        var affected = groupMembers.Select(m => m.UserId).ToHashSet();
+        licenses.EnsureSeatChanges(db.Find<GearsUser>(q => q.ToList()).Where(u => affected.Contains(u.Id)), was, will);
     }
 
     /// <summary>
@@ -241,12 +337,13 @@ public sealed class ProjectService(
         var target = db.Find<GearsUser>(q => q.ToList()).FirstOrDefault(u => u.Id == userId)
             ?? throw new GearsException(GearsError.NotFound, "No such user.");
         var members = Members();
-        var existing = members.FirstOrDefault(m => m.ProjectId == project.Id && m.UserId == userId);
+        var existing = members.FirstOrDefault(m => m.ProjectId == project.Id && m.UserId == userId && !Memberships.ThroughGroup(m));
         var before = LicenseService.SeatOf(target, members);
-        var after = LicenseService.SeatOf(target, [.. members.Where(m => m != existing), new ProjectMember { ProjectId = project.Id, UserId = userId, Role = role }]);
+        List<ProjectMember> changed = [.. members.Where(m => m != existing), new ProjectMember { ProjectId = project.Id, UserId = userId, Role = role }];
+        var after = LicenseService.SeatOf(target, changed);
         licenses.EnsureSeatChange(before, after);
-        if (existing?.Role == ProjectRole.Owner && role != ProjectRole.Owner)
-            EnsureAnotherOwner(project.Id, userId, members);
+        if (!Memberships.HasOwner(project.Id, changed))
+            throw new GearsException(GearsError.Conflict, "A project needs at least one Owner. Make someone else Owner first.");
 
         if (existing is null)
             return db.Insert(new ProjectMember { ProjectId = project.Id, UserId = userId, Role = role });
@@ -262,31 +359,24 @@ public sealed class ProjectService(
         licenses.EnsureWritable();
         var project = Get(caller, projectId, ProjectRole.Owner).Project;
         var members = Members();
-        var existing = members.FirstOrDefault(m => m.ProjectId == project.Id && m.UserId == userId)
-            ?? throw new GearsException(GearsError.NotFound, "That user isn't a member of this project.");
-        if (existing.Role == ProjectRole.Owner)
-            EnsureAnotherOwner(project.Id, userId, members);
-        db.Delete(existing);
-        // Off the project, out of its groups in every environment.
-        var groups = db.Find<GearsGroup>(q => q.ToList()).Where(g => g.ProjectId == project.Id).Select(g => g.Id).ToList();
-        var inGroups = db.Find<GearsGroupMember>(q => q.ToList()).Where(m => m.UserId == userId && groups.Contains(m.GroupId)).ToList();
-        if (inGroups.Count > 0)
-            db.Delete<GearsGroupMember>(inGroups);
-    }
-
-    private static void EnsureAnotherOwner(Key projectId, Key leaving, List<ProjectMember> members)
-    {
-        if (!members.Any(m => m.ProjectId == projectId && m.UserId != leaving && m.Role == ProjectRole.Owner))
+        var existing = members.FirstOrDefault(m => m.ProjectId == project.Id && m.UserId == userId && !Memberships.ThroughGroup(m));
+        if (existing is null)
+            throw members.Any(m => m.ProjectId == project.Id && m.UserId == userId)
+                ? new GearsException(GearsError.Conflict, "That user is on the project through a group: change the group's role, or who's in it.")
+                : new GearsException(GearsError.NotFound, "That user isn't a member of this project.");
+        if (!Memberships.HasOwner(project.Id, members.Where(m => m != existing)))
             throw new GearsException(GearsError.Conflict, "A project needs at least one Owner. Make someone else Owner first.");
+        db.Delete(existing);
     }
 
-    /// <summary>The user's role on a project: Owner for admins, else their membership, else none.</summary>
+    /// <summary>The user's role on a project: Owner for admins, else the highest they have, else none.</summary>
     private static ProjectRole? RoleOf(GearsUser user, Key projectId, List<ProjectMember> members)
-        => user.IsAdmin ? ProjectRole.Owner : members.FirstOrDefault(m => m.ProjectId == projectId && m.UserId == user.Id)?.Role;
+        => user.IsAdmin ? ProjectRole.Owner : Memberships.RoleOf(user.Id, projectId, members);
 
     private List<GearsProject> Projects() => [.. db.Find<GearsProject>(q => q.ToList())];
 
-    private List<ProjectMember> Members() => [.. db.Find<ProjectMember>(q => q.ToList())];
+    /// <summary>Every membership, by hand and through groups.</summary>
+    private List<ProjectMember> Members() => Memberships.Effective(db);
 
     private string UniqueSlug(string name)
     {

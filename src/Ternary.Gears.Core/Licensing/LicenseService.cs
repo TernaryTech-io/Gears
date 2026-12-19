@@ -77,7 +77,7 @@ public sealed class LicenseService(
     public LicenseUsage Usage()
     {
         var users = db.Find<GearsUser>(q => q.ToList()).Where(u => !u.Disabled).ToList();
-        var members = db.Find<ProjectMember>(q => q.ToList()).ToList();
+        var members = Projects.Memberships.Effective(db);
         var projects = db.Find<GearsProject>(q => q.ToList()).Count();
         int builders = 0, editors = 0, viewers = 0;
         foreach (var user in users)
@@ -138,6 +138,24 @@ public sealed class LicenseService(
         if (newViewer && !EditionLimits.Allows(limits.MaxViewers, status.Usage.Viewers))
             throw new GearsException(GearsError.LicenseLimit,
                 $"The {status.Claims.Edition} edition allows {limits.MaxViewers} viewers.");
+    }
+
+    /// <summary>
+    /// Throws unless the users whose memberships change from <paramref name="before"/> to
+    /// <paramref name="after"/> fit: everyone who gains a seat needs a free one. For a change to a
+    /// group, which reaches all its members at once (AU12).
+    /// </summary>
+    /// <exception cref="GearsException"><see cref="GearsError.LicenseLimit"/> or <see cref="GearsError.LicenseExpired"/>.</exception>
+    public void EnsureSeatChanges(IEnumerable<GearsUser> users, IReadOnlyCollection<ProjectMember> before, IReadOnlyCollection<ProjectMember> after)
+    {
+        var gaining = users.Count(u => SeatOf(u, before) == SeatKind.None && SeatOf(u, after) != SeatKind.None);
+        if (gaining == 0)
+            return;
+        var status = EnsureCanGrow();
+        var limits = status.Claims!.Limits;
+        if (!EditionLimits.Allows(limits.MaxSeats, status.Usage.Seats, gaining))
+            throw new GearsException(GearsError.LicenseLimit,
+                $"This needs {gaining} more seat(s), and the {status.Claims.Edition} edition has {Math.Max(limits.MaxSeats - status.Usage.Seats, 0)} free. Viewers don't need a seat; upgrade the license for more.");
     }
 
     /// <summary>Throws when writes are blocked (a paid license that expired).</summary>

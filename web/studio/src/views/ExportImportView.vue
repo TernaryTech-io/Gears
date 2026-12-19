@@ -138,7 +138,8 @@ async function loadDone() {
     for (const secret of vault.secrets.filter(s => s.hasValue))
       done.value.add(`${secret.shape ? 'credential' : 'secret'}:${secret.name}`)
     for (const s of list.storages) if (s.locationSet) done.value.add(`storage:${s.storage.name}`)
-    for (const g of groups) done.value.add(`group:${g.name.toLowerCase()}`)
+    // A name is there once a Gears group of the name, or a map, stands for it (AU12).
+    for (const g of groups) if (g.mapped || g.groups.length) done.value.add(`group:${g.name.toLowerCase()}`)
   } catch {
     // What's set shows as it's set, here.
   }
@@ -166,11 +167,12 @@ function setLocation(name: string) {
   locating.value = storages.value.find(s => s.storage.name.toLowerCase() === name.toLowerCase()) ?? null
   locationOpen.value = !!locating.value
 }
+// Groups are the server's (AU12): an admin makes the missing ones, empty; people go in them in Administration › Users.
 async function makeGroups() {
   if (!project.value || !needs.value) return
   try {
     for (const group of needs.value.groups.filter(g => !done.value.has(`group:${g.toLowerCase()}`))) {
-      await api.addGroup(project.value, 'development', group, null)
+      await api.addServerGroup(group, null)
       done.value.add(`group:${group.toLowerCase()}`)
     }
   } catch (e) {
@@ -306,10 +308,13 @@ function restart() {
             </div>
           </section>
           <section v-if="needs.groups.length">
-            <h4 class="h5">User Groups</h4>
+            <h4 class="h5">Groups</h4>
             <div class="d-flex align-items-center gap-2">
-              <span class="flex-fill small">Pages are limited to {{ needs.groups.join(', ') }}. Make them in Development; add people to them in Members.</span>
-              <TButton size="sm" variant="outline" label="Make them" :disabled="needs.groups.every(g => done.has(`group:${g.toLowerCase()}`))" @click="makeGroups" />
+              <span class="flex-fill small">
+                It names the groups {{ needs.groups.join(', ') }}. Each is the Gears group of the same name, unless an environment maps it
+                (Members). {{ session.user?.isAdmin ? 'Make the missing ones here, then put people in them in Administration › Users › Groups.' : 'An admin makes the missing ones in Administration › Users › Groups.' }}
+              </span>
+              <TButton v-if="session.user?.isAdmin" size="sm" variant="outline" label="Make them" :disabled="needs.groups.every(g => done.has(`group:${g.toLowerCase()}`))" @click="makeGroups" />
             </div>
           </section>
           <section v-if="needs.mail">

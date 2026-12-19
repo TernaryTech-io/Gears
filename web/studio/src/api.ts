@@ -74,13 +74,13 @@ export interface IdentityProvider {
   /** Entra, multi-tenant: the tenant ids that may sign in. */
   allowedTenants: string | null
 }
-export type GroupMappingTarget = 'Admin' | 'ProjectRole' | 'UserGroup'
+/** What a provider's group gives: instance admin, or a place in a Gears group. (ProjectRole and UserGroup are from before AU12.) */
+export type GroupMappingTarget = 'Admin' | 'Group' | 'ProjectRole' | 'UserGroup'
 /** A row of a provider's mapping table; the names are null when what it points at is gone. */
 export interface GroupMapping {
-  id: string; group: string; target: GroupMappingTarget; projectId: string | null; projectName: string | null; role: ProjectRole | null
-  userGroupId: string | null; userGroupName: string | null; environment: string | null
+  id: string; group: string; target: GroupMappingTarget; groupId: string | null; groupName: string | null
 }
-export interface GroupMappingInput { group: string; target: GroupMappingTarget; projectId?: string | null; role?: ProjectRole | null; userGroupId?: string | null }
+export interface GroupMappingInput { group: string; target: GroupMappingTarget; groupId?: string | null }
 /** What Settings › Sign-in sends; an empty secret keeps the saved one. */
 export interface IdentityProviderInput {
   name: string; slug: string; enabled: boolean; issuer: string; clientId: string; clientSecret: string | null
@@ -113,10 +113,30 @@ export interface Project {
   created: string
 }
 
-/** A project member; `source` names the identity provider whose group mapping keeps the role, or is null when given by hand. */
-export interface Member { userId: string; email: string; name: string; role: ProjectRole; source?: string | null }
-/** A User Group in an environment: its name, what it's for, and its members' user ids. */
-export interface GroupView { id: string; name: string; description: string | null; members: string[] }
+/** A group that puts someone on a project, with the role it gives. */
+export interface MemberVia { groupId: string; name: string; role: ProjectRole }
+/**
+ * A project member: `role` is the highest they have, `direct` the one given them by hand (null
+ * when they're on it only through groups), `via` the groups that give them one.
+ */
+export interface Member { userId: string; email: string; name: string; role: ProjectRole; direct?: ProjectRole | null; via?: MemberVia[] | null }
+/** Someone in a server group; `source` is the identity provider that put them there, or null when put there by hand. */
+export interface GroupMember { userId: string; source: string | null }
+/** A server group (Administration › Users › Groups): its members, and its roles on projects. */
+export interface GroupView {
+  id: string; name: string; description: string | null; members: GroupMember[]
+  projects: { projectId: string; name: string; role: ProjectRole }[]
+}
+/** A server group, by id and name. */
+export interface GroupRef { id: string; name: string }
+/** A group's role on a project, with how many are in it. */
+export interface GroupRole { groupId: string; name: string; role: ProjectRole; members: number }
+/**
+ * A group name in an environment: `mapped` when the environment says which groups it is,
+ * else it's the server group of the same name. `used` when the project's pages, models or file
+ * categories name it. `members` are user ids.
+ */
+export interface EnvironmentGroup { name: string; mapped: boolean; groups: GroupRef[]; members: string[]; used: boolean }
 
 /** What a User Group may do with a model's records (.gears/model-access.json). */
 export interface ModelGrant { create: boolean; read: boolean; update: boolean; delete: boolean }
@@ -1733,6 +1753,20 @@ export const api = {
   createIdentityProvider: (input: IdentityProviderInput) => request<IdentityProvider>('POST', '/identity-providers', input),
   updateIdentityProvider: (id: string, input: IdentityProviderInput) => request<IdentityProvider>('PUT', `/identity-providers/${id}`, input),
   deleteIdentityProvider: (id: string) => request<void>('DELETE', `/identity-providers/${id}`),
+  /** The server's groups, with members and project roles. Admins. */
+  serverGroups: () => request<GroupView[]>('GET', '/groups'),
+  /** Every server group's id and name: anyone signed in. */
+  groupNames: () => request<GroupRef[]>('GET', '/groups/names'),
+  /** Makes a server group. Admins. */
+  addServerGroup: (name: string, description: string | null) => request<GroupView>('POST', '/groups', { name, description }),
+  /** Renames a server group, or changes what it's for. Admins. */
+  saveServerGroup: (groupId: string, name: string, description: string | null) => request<GroupView>('PUT', `/groups/${groupId}`, { name, description }),
+  /** Deletes a server group, with its roles, maps and provider mappings. Admins. */
+  deleteServerGroup: (groupId: string) => request<void>('DELETE', `/groups/${groupId}`),
+  /** Puts a user in a server group (by hand, from then on). Admins. */
+  addServerGroupMember: (groupId: string, userId: string) => request<GroupView>('PUT', `/groups/${groupId}/members/${userId}`),
+  /** Takes a user out of a server group. Admins. */
+  removeServerGroupMember: (groupId: string, userId: string) => request<GroupView>('DELETE', `/groups/${groupId}/members/${userId}`),
   groupMappings: (providerId: string) => request<GroupMapping[]>('GET', `/identity-providers/${providerId}/mappings`),
   addGroupMapping: (providerId: string, input: GroupMappingInput) => request<GroupMapping[]>('POST', `/identity-providers/${providerId}/mappings`, input),
   deleteGroupMapping: (providerId: string, id: string) => request<GroupMapping[]>('DELETE', `/identity-providers/${providerId}/mappings/${id}`),
@@ -1853,22 +1887,20 @@ export const api = {
   members: (id: string) => request<Member[]>('GET', `/projects/${id}/members`),
   setMember: (id: string, userId: string, role: ProjectRole) => request<Member>('PUT', `/projects/${id}/members/${userId}`, { role }),
   removeMember: (id: string, userId: string) => request<void>('DELETE', `/projects/${id}/members/${userId}`),
-  /** An environment's User Groups. */
-  groups: (id: string, kind: EnvironmentSlug) => request<GroupView[]>('GET', `/projects/${id}/environments/${kind}/groups`),
-  /** Makes a group in an environment. Owners. */
-  addGroup: (id: string, kind: EnvironmentSlug, name: string, description: string | null) =>
-    request<GroupView>('POST', `/projects/${id}/environments/${kind}/groups`, { name, description }),
-  /** Renames a group, or changes what it's for. Owners. */
-  saveGroup: (id: string, kind: EnvironmentSlug, groupId: string, name: string, description: string | null) =>
-    request<GroupView>('PUT', `/projects/${id}/environments/${kind}/groups/${groupId}`, { name, description }),
-  /** Deletes a group. Owners. */
-  deleteGroup: (id: string, kind: EnvironmentSlug, groupId: string) => request<void>('DELETE', `/projects/${id}/environments/${kind}/groups/${groupId}`),
-  /** Puts a project member in a group. Owners. */
-  addGroupMember: (id: string, kind: EnvironmentSlug, groupId: string, userId: string) =>
-    request<GroupView>('PUT', `/projects/${id}/environments/${kind}/groups/${groupId}/members/${userId}`),
-  /** Takes a member out of a group. Owners. */
-  removeGroupMember: (id: string, kind: EnvironmentSlug, groupId: string, userId: string) =>
-    request<GroupView>('DELETE', `/projects/${id}/environments/${kind}/groups/${groupId}/members/${userId}`),
+  /** The group names an environment knows: its maps, the server's groups, and the names the project uses. */
+  groups: (id: string, kind: EnvironmentSlug) => request<EnvironmentGroup[]>('GET', `/projects/${id}/environments/${kind}/groups`),
+  /** Says which server groups a name is in an environment (none: nobody). Owners. */
+  mapGroup: (id: string, kind: EnvironmentSlug, name: string, groupIds: string[]) =>
+    request<EnvironmentGroup>('PUT', `/projects/${id}/environments/${kind}/groups/${encodeURIComponent(name)}`, { groupIds }),
+  /** Forgets a name's map: it's the server group of the same name again. Owners. */
+  unmapGroup: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<void>('DELETE', `/projects/${id}/environments/${kind}/groups/${encodeURIComponent(name)}`),
+  /** The server groups' roles on a project. */
+  groupRoles: (id: string) => request<GroupRole[]>('GET', `/projects/${id}/groups`),
+  /** Gives a server group a role on a project. Owners. */
+  setGroupRole: (id: string, groupId: string, role: ProjectRole) => request<GroupRole>('PUT', `/projects/${id}/groups/${groupId}`, { role }),
+  /** Takes a server group's role on a project away. Owners. */
+  removeGroupRole: (id: string, groupId: string) => request<void>('DELETE', `/projects/${id}/groups/${groupId}`),
 
   model: (id: string) => request<ProjectModel>('GET', `/projects/${id}/model`),
   previewModel: (id: string, document: ModelDocument) => request<SaveResult>('POST', `/projects/${id}/model/preview`, document),

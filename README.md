@@ -56,9 +56,17 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     - create users at their first sign-in (just in time);
     - link an existing user by a verified email, in the allowed domains.
   - **Group mappings,** on a provider's edit card: a group in its groups claim gives instance
-    admin, a role on a project, or a User Group.
+    admin, or a place in a Gears group (which can make one for it).
     - At each sign-in, what the provider gave follows the person's groups.
-    - What was given by hand is never touched. Changing a provider's role by hand makes it yours.
+    - What was given by hand is never touched. Adding someone to a group by hand makes the
+      provider's membership yours.
+  - **Groups** are the server's (Administration › Users › Groups).
+    - Projects give groups roles on their Members page. A user's role is the highest of their
+      own and their groups'.
+    - Pages, models and file categories name groups. A name is the group of the same name,
+      unless an environment maps it to others (the environment's Groups card), so Development's
+      Finance can be a group of testers.
+    - Groups made per environment before this convert at start.
     - Once a provider has mappings, it creates and lets in only people it created who are in a
       mapped group, unless it's set to let everyone in.
   - **Logout:**
@@ -166,10 +174,10 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     `resources/archive/Api-Documentation-Plan.md`.
   - The proxy adds a per-start host key, and `GearsHost.cs` (a hosting startup, so `Program.cs`
     needn't call it) refuses requests without it. It also signs in the user the proxy names
-    (`X-Gears-User`, `X-Gears-Role`), so `[Authorize]` endpoints work, with their User Groups in
+    (`X-Gears-User`, `X-Gears-Role`), so `[Authorize]` endpoints work, with their group names in
     that environment (`X-Gears-Groups`) as `groups` claims (`GearsHost.GroupClaim`). Responses can't set
     cookies or run scripts on the Studio's origin.
-  - A model can be limited to User Groups (the Model Builder's **Access**, kept in
+  - A model can be limited to groups (the Model Builder's **Access**, kept in
     `.gears/model-access.json`). Below Builder, the proxy then also needs a group that grants each
     operation, on top of the role; so do pages' data and the Studio's queries, for Read. Service keys
     aren't limited.

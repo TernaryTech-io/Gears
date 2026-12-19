@@ -27,7 +27,7 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
         => All().FirstOrDefault(u => u.Id == id) ?? throw new GearsException(GearsError.NotFound, "No such user.");
 
     /// <summary>The seat <paramref name="user"/> takes.</summary>
-    public SeatKind SeatOf(GearsUser user) => LicenseService.SeatOf(user, db.Find<ProjectMember>(q => q.ToList()));
+    public SeatKind SeatOf(GearsUser user) => LicenseService.SeatOf(user, Projects.Memberships.Effective(db));
 
     /// <summary>A user by email, or <see langword="null"/>.</summary>
     public GearsUser? FindByEmail(string email)
@@ -340,7 +340,7 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
     {
         licenses.EnsureWritable();
         var user = Get(userId);
-        var members = db.Find<ProjectMember>(q => q.ToList()).ToList();
+        var members = Projects.Memberships.Effective(db);
         var before = LicenseService.SeatOf(user, members);
         if (name is not null)
             user.Name = string.IsNullOrWhiteSpace(name) ? user.Email : name.Trim();

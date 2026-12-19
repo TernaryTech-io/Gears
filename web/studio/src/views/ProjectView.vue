@@ -22,6 +22,7 @@ import MailPanel from '../components/MailPanel.vue'
 import SchedulesPanel from '../components/SchedulesPanel.vue'
 import EnvironmentsPanel from '../components/EnvironmentsPanel.vue'
 import GroupsPanel from '../components/GroupsPanel.vue'
+import GroupRolesPanel from '../components/GroupRolesPanel.vue'
 import HistoryPanel from '../components/HistoryPanel.vue'
 import ModelDesigner from '../components/ModelDesigner.vue'
 import ProjectDashboard from '../components/dashboard/ProjectDashboard.vue'
@@ -150,6 +151,8 @@ const limitFrames = (on: boolean) => run(() => api.setFrameDomains(props.id, on 
   on ? 'Iframes now show only the allowed sites.' : 'Iframes can show any site.')
 const saveDomains = () => run(() => api.setFrameDomains(props.id, domainsDraft.value), 'Saved the allowed sites.')
 const setRole = (member: Member, role: ProjectRole) => run(() => api.setMember(props.id, member.userId, role))
+// The groups that give a member a role (AU12), said as "Builder through Ops".
+const viaText = (member: Member) => (member.via ?? []).map(v => `${v.role} through ${v.name}`).join(', ')
 const remove = (member: Member) => run(() => api.removeMember(props.id, member.userId))
 const add = () => run(async () => {
   if (!adding.value.userId) return
@@ -242,18 +245,18 @@ async function destroy() {
             <div class="d-flex align-items-center gap-2">
               <TAvatar :text="initials(row.name)" size="sm" />
               <span class="fw-medium">{{ row.name }}</span>
-              <TBadge v-if="row.source" color="neutral" icon="link" :label="`From ${row.source}`"
-                :title="`${row.source}'s group mapping keeps this role in step at each sign-in. Changing it here makes it yours.`" />
             </div>
           </template>
           <template #email-cell="{ row }"><span class="text-secondary">{{ row.email }}</span></template>
           <template #role-cell="{ row }">
-            <TSelect v-if="isOwner" :model-value="row.role" :items="roleItems" size="sm" style="width: 14rem" :aria-label="`Role of ${row.name}`"
-              @update:model-value="v => v && setRole(row, v as ProjectRole)" />
+            <TSelect v-if="isOwner" :model-value="row.direct ?? undefined" :items="roleItems" size="sm" style="width: 14rem" placeholder="None by hand"
+              :aria-label="`Role of ${row.name}`" @update:model-value="v => v && setRole(row, v as ProjectRole)" />
             <TBadge v-else color="neutral" :label="row.role" />
+            <div v-if="row.via?.length" class="small text-secondary mt-1">{{ viaText(row) }}</div>
           </template>
           <template #actions-cell="{ row }">
-            <TButton size="sm" color="error" variant="ghost" icon="user-minus" label="Remove" @click="remove(row)" />
+            <TButton v-if="row.direct" size="sm" color="error" variant="ghost" icon="user-minus" label="Remove"
+              :title="row.via?.length ? 'Takes away the role given by hand; their groups still give theirs.' : undefined" @click="remove(row)" />
           </template>
         </TTable>
         <template v-if="isOwner" #footer>
@@ -266,6 +269,7 @@ async function destroy() {
           </form>
         </template>
       </TCard>
+      <GroupRolesPanel :project-id="id" :is-owner="isOwner" :role-items="roleItems" @changed="load" />
       <GroupsPanel :project-id="id" :members="members" :is-owner="isOwner" />
       </div>
 

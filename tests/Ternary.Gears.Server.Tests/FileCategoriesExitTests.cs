@@ -70,9 +70,7 @@ public class FileCategoriesExitTests
                 => new { grantee, kind, permissions = new { see, add, change, move = false, delete, manageHolds = false } };
             async Task SetUpAsync(string env, string financeMember, params (string Category, object[] Grants)[] grants)
             {
-                var groups = $"/api/projects/{id}/environments/{env}/groups";
-                var finance = (await Ok<JsonElement>(await owner.PostAsJsonAsync(groups, new { name = "Finance" }, Json))).GetProperty("id").GetString()!;
-                await Ok<JsonElement>(await owner.PutAsync($"{groups}/{finance}/members/{members[financeMember]}", null));
+                await EnvironmentGroupAsync(owner, id, env, "Finance", members[financeMember]);
                 foreach (var (category, list) in grants)
                     await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/environments/{env}/file-grants/{category}", new { grants = list }, Json));
             }

@@ -1,12 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import type { DropdownItem, TableColumn } from '@ternarytech-io/gears-ui'
+import type { DropdownItem, TabItem, TableColumn } from '@ternarytech-io/gears-ui'
 import { api, errorText, formatDate, type SignInEvent, type SignInOutcome, type User } from '../api'
+import ServerGroupsPanel from '../components/ServerGroupsPanel.vue'
 import StudioPage from '../components/StudioPage.vue'
 import { initials } from '../format'
 import { loadLicense, session } from '../session'
 
 const users = ref<User[]>([])
+// Users, or the server's groups (Authentication plan AU12).
+const tab = ref<'users' | 'groups'>('users')
+const tabs: TabItem[] = [
+  { label: 'Users', value: 'users', icon: 'users' },
+  { label: 'Groups', value: 'groups', icon: 'users-group' }
+]
 const signIns = ref<SignInEvent[]>([])
 const error = ref('')
 const notice = ref('')
@@ -121,14 +128,19 @@ function actions(user: User): DropdownItem[][] {
 </script>
 
 <template>
-  <StudioPage title="Users" description="Seats are counted from project roles. Admins always take a builder seat.">
+  <StudioPage title="Users" description="Seats are counted from project roles, given by hand or through groups. Admins always take a builder seat.">
     <template #actions>
-      <TButton icon="user-plus" label="New user" @click="open" />
+      <TButton v-if="tab === 'users'" icon="user-plus" label="New user" @click="open" />
     </template>
+
+    <TTabs v-model="tab" :items="tabs" />
 
     <TAlert v-if="error" color="error" :title="error" class="mb-0" />
     <TAlert v-if="notice" color="success" :title="notice" dismissible class="mb-0" @close="notice = ''" />
 
+    <ServerGroupsPanel v-if="tab === 'groups'" :users="users" @changed="load" />
+
+    <template v-else>
     <TCard flush>
       <template #header>
         <div class="d-flex flex-wrap align-items-center gap-2">
@@ -187,6 +199,7 @@ function actions(user: User): DropdownItem[][] {
         <template #ip-cell="{ row }"><span class="text-secondary" :title="row.userAgent ?? undefined">{{ row.ip ?? '—' }}</span></template>
       </TTable>
     </TCard>
+    </template>
 
     <TModal v-model:open="creating" title="New user" description="They sign in with their email and a password.">
       <form id="new-user" class="vstack gap-3" @submit.prevent="create">

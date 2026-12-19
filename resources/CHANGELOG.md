@@ -10,6 +10,15 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 ## December 2026
 
 ### 2026-12-19
+- **Groups on the server (Authentication plan, AU12).**
+  - Admins make groups and say who's in them, on Administration › Users › Groups. Identity
+    providers' group mappings put people in them.
+  - Projects give groups roles on their Members page. A user's role is the highest of their own
+    and their groups', and seats count the same way.
+  - Pages, models and file categories still name groups. Each environment can map a name to
+    other groups, or to nobody. A name it doesn't map is the group of the same name.
+  - Provider mappings give instance admin or a group, and can make the group.
+  - Per-environment groups and the old project-role mappings convert at start.
 - **`gears login` in the browser, or with a device code (Authentication plan, AU8).**
   - The CLI opens the Studio's approval page, and gets its token back on a loopback address with
     PKCE. Signing in there works by any method, SSO included.

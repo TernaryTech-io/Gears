@@ -42,10 +42,7 @@ public class ModelAccessTests
             .ToDictionary(m => m.GetProperty("email").GetString()!, m => m.GetProperty("userId").GetString()!);
 
         // Finance has the editor and the viewer.
-        var groups = $"/api/projects/{id}/environments/development/groups";
-        var finance = (await Ok<JsonElement>(await owner.PostAsJsonAsync(groups, new { name = "Finance" }, Json))).GetProperty("id").GetString()!;
-        foreach (var email in new[] { "editor@example.com", "viewer@example.com" })
-            await Ok<JsonElement>(await owner.PutAsync($"{groups}/{finance}/members/{members[email]}", null));
+        var finance = await GroupAsync(owner, "Finance", members["editor@example.com"], members["viewer@example.com"]);
 
         // Finance may create and read notes. Grants name models there are, and groups by their names.
         var access = $"/api/projects/{id}/model-access";
@@ -119,7 +116,7 @@ public class ModelAccessTests
         await Ok<JsonElement>(await outsider.PostAsJsonAsync(query, new { source = "Memo", skip = 0, take = 10 }, Json));
 
         // Out of Finance, out of its grants at once; with the grants gone, roles alone decide.
-        await Ok<JsonElement>(await owner.DeleteAsync($"{groups}/{finance}/members/{members["editor@example.com"]}"));
+        await Ok<JsonElement>(await owner.DeleteAsync($"/api/groups/{finance}/members/{members["editor@example.com"]}"));
         await Problem(await editor.GetAsync(App(Notes)), 403, "forbidden");
         await Ok<JsonElement>(await owner.PutAsJsonAsync(access, new { models = new Dictionary<string, object>() }, Json));
         await Ok<JsonElement>(await outsider.GetAsync(App(Notes)));

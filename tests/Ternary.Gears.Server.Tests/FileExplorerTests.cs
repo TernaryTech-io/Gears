@@ -46,8 +46,7 @@ public class FileExplorerTests
             var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
             var members = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/members"))).EnumerateArray()
                 .ToDictionary(m => m.GetProperty("email").GetString()!, m => m.GetProperty("userId").GetString()!);
-            var group = (await Ok<JsonElement>(await owner.PostAsJsonAsync($"{env}/groups", new { name = "Finance" }, Json))).GetProperty("id").GetString()!;
-            await Ok<JsonElement>(await owner.PutAsync($"{env}/groups/{group}/members/{members["finance@example.com"]}", null));
+            await GroupAsync(owner, "Finance", members["finance@example.com"]);
             var explorer = $"{env}/explorer";
 
             // The drives: App files, then the storages, each as it is here.

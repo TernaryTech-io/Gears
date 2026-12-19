@@ -235,11 +235,12 @@ From the [Authentication plan](Authentication-Plan.md) (2026-12-18), the
 "Sign in with Ternary" goes, and so does the earlier "link a Ternary account by email".
 
 - **To check by hand: authentication** ([Authentication plan](Authentication-Plan.md); AU1–AU8
-  were built on 2026-12-18 and 2026-12-19): AU3–AU5 with Pocket ID, AU6 with FusionAuth, AU7
-  with Google, GitHub and Entra, and AU8's `gears login` as a Pocket ID user.
-- **Next: groups on the server** (AU12, decided 2026-12-19). Users and groups are managed in
-  Administration; environments map the group names a project uses to server groups; projects give
-  groups roles; provider mappings go to server groups only. Today's groups convert automatically.
+  and AU12 were built on 2026-12-18 and 2026-12-19):
+  - AU3–AU5 with Pocket ID;
+  - AU6 with FusionAuth;
+  - AU7 with Google, GitHub and Entra;
+  - AU8's `gears login` as a Pocket ID user;
+  - AU12's groups in the Studio, with a Pocket ID group mapped to one.
 - **Idea: SCIM provisioning and TOTP for password accounts** (AU9, AU10).
 - **Planned: app sign-in for people who aren't project members** (issue #6, AU11). Today only
   Studio users with a project role can open an app. It waits for SSO.

@@ -26,7 +26,8 @@ public sealed record ProjectDto(string Id, string Name, string Slug, string? Des
 }
 
 /// <summary>A project member; <paramref name="Source"/> names the identity provider whose group mapping keeps the role, or is null when it was given by hand.</summary>
-public sealed record MemberDto(string UserId, string Email, string Name, ProjectRole Role, string? Source = null);
+/// <summary>Someone on a project: their highest role, the one given them by hand, and the groups that give one (AU12).</summary>
+public sealed record MemberDto(string UserId, string Email, string Name, ProjectRole Role, ProjectRole? Direct = null, IReadOnlyList<MemberVia>? Via = null);
 
 public sealed record TokenDto(string Id, string Name, string Prefix, DateTime Created, DateTime? Expires, DateTime? LastUsed)
 {
@@ -83,6 +84,18 @@ public sealed record CreateProjectRequest(string Name, string? Description, Data
 public sealed record UpdateProjectRequest(string? Name, string? Description);
 public sealed record SetMemberRequest(ProjectRole Role);
 
-/// <summary>A User Group to make or save: its name and what it's for.</summary>
+/// <summary>A server group to make or save: its name and what it's for.</summary>
 public sealed record GroupRequest(string Name, string? Description);
+
+/// <summary>The role a server group gives on a project.</summary>
+public sealed record GroupRoleRequest(ProjectRole Role);
+
+/// <summary>The server groups a group name stands for in an environment: none for nobody.</summary>
+public sealed record GroupMapRequest(IReadOnlyList<string> GroupIds);
+
+/// <summary>
+/// A group name in an environment (AU12): what it stands for there, and whether the project's
+/// pages, models or files use it. A used name with no group holds nobody.
+/// </summary>
+public sealed record EnvironmentGroupDto(string Name, bool Mapped, IReadOnlyList<GroupRef> Groups, IReadOnlyList<string> Members, bool Used);
 public sealed record LicenseFileRequest(string License);

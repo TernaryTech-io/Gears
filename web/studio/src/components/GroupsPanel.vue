@@ -1,17 +1,20 @@
 <script setup lang="ts">
-// User Groups (File-Storage-Plan S6a step 1): named sets of the project's members, each
-// environment with its own (the one selected in the top bar). Pages, models and file categories
-// are given to groups; the app is told a caller's groups. Anyone on the project sees them; Owners
-// make, rename and delete them, and say who's in them.
+// Group names in an environment (Authentication plan AU12). Groups are the server's (Administration
+// › Users › Groups); the project's pages, models and file categories name them. Here an
+// environment says which server groups a name stands for: by default a name is the server group
+// of the same name, so Development can map Finance to a testers' group while Production keeps the
+// real one. Anyone on the project sees the names; Owners map them.
 import { computed, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
-import { api, errorText, type GroupView, type Member } from '../api'
+import { api, errorText, type EnvironmentGroup, type GroupRef, type Member } from '../api'
 import { environmentName, session } from '../session'
 
 const props = defineProps<{ projectId: string; members: Member[]; isOwner: boolean }>()
 const toast = useToast()
 
-const groups = ref<GroupView[]>([])
+const names = ref<EnvironmentGroup[]>([])
+const serverGroups = ref<GroupRef[]>([])
+const people = ref<Record<string, string>>({})
 const loading = ref(false)
 const error = ref('')
 const busy = ref<string | null>(null)
@@ -20,21 +23,35 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    groups.value = await api.groups(props.projectId, session.environment)
+    names.value = await api.groups(props.projectId, session.environment)
+    if (props.isOwner) serverGroups.value = await api.groupNames()
   } catch (e) {
     error.value = errorText(e, 'The groups couldn\'t be read.')
   } finally {
     loading.value = false
   }
 }
-watch(() => [props.projectId, session.environment], load, { immediate: true })
+watch(() => [props.projectId, session.environment, props.isOwner], load, { immediate: true })
+// Names for the people in groups: the project's members, and the directory where the caller may read it.
+watch(() => props.members, async members => {
+  const known: Record<string, string> = Object.fromEntries(members.map(m => [m.userId, m.name]))
+  try {
+    for (const user of await api.directory()) known[user.id] ??= user.name
+  } catch { /* the members are enough */ }
+  people.value = known
+}, { immediate: true })
+const nameOf = (id: string) => people.value[id] ?? 'Someone'
 
-const memberOf = (id: string) => props.members.find(m => m.userId === id)
-const candidates = (group: GroupView) => props.members.filter(m => !group.members.includes(m.userId))
-  .map(m => ({ label: m.name, description: m.email, value: m.userId }))
+// A name nothing stands for, which the project uses: nobody is in it.
+const unmatched = (group: EnvironmentGroup) => group.used && !group.groups.length
+const what = (group: EnvironmentGroup) => {
+  if (group.mapped) return group.groups.length ? `Mapped here to ${group.groups.map(g => g.name).join(', ')}.` : 'Mapped here to no group: nobody is in it.'
+  return group.groups.length ? 'The Gears group of the same name.' : 'No Gears group has this name, so nobody is in it.'
+}
+const sorted = computed(() => [...names.value].sort((a, b) => Number(unmatched(b)) - Number(unmatched(a)) || a.name.localeCompare(b.name)))
 
-async function run(id: string, action: () => Promise<unknown>, done?: string) {
-  busy.value = id
+async function run(key: string, action: () => Promise<unknown>, done?: string) {
+  busy.value = key
   error.value = ''
   try {
     await action()
@@ -47,87 +64,72 @@ async function run(id: string, action: () => Promise<unknown>, done?: string) {
   }
 }
 
-// ---- Make or edit a group ----
-const editorOpen = ref(false)
-const editing = ref<GroupView | null>(null)
-const form = ref({ name: '', description: '' })
-function open(group: GroupView | null) {
-  editing.value = group
-  form.value = { name: group?.name ?? '', description: group?.description ?? '' }
-  editorOpen.value = true
+// ---- Map a name ----
+const mapOpen = ref(false)
+const form = ref({ name: '', groupIds: [] as string[], fixedName: false })
+const groupItems = computed(() => serverGroups.value.map(g => ({ label: g.name, value: g.id })))
+function openMap(group: EnvironmentGroup | null) {
+  form.value = { name: group?.name ?? '', groupIds: group ? group.groups.map(g => g.id) : [], fixedName: !!group }
+  mapOpen.value = true
 }
-async function save() {
+async function saveMap() {
   const name = form.value.name.trim()
-  const description = form.value.description.trim() || null
-  await run('save', () => editing.value
-    ? api.saveGroup(props.projectId, session.environment, editing.value.id, name, description)
-    : api.addGroup(props.projectId, session.environment, name, description), `${name} is ${editing.value ? 'saved' : 'made'}.`)
-  if (!error.value) editorOpen.value = false
+  await run('map', () => api.mapGroup(props.projectId, session.environment, name, form.value.groupIds),
+    `${name} in ${environmentName(session.environment)} is ${form.value.groupIds.length ? 'mapped' : 'mapped to nobody'}.`)
+  if (!error.value) mapOpen.value = false
 }
-function remove(group: GroupView) {
-  if (!confirm(`Delete the group ${group.name} in ${environmentName(session.environment)}? Its members stay on the project.`)) return
-  void run(group.id, () => api.deleteGroup(props.projectId, session.environment, group.id), `${group.name} is deleted.`)
-}
-const picking = ref<Record<string, string | undefined>>({})
-function addMember(group: GroupView) {
-  const userId = picking.value[group.id]
-  if (!userId) return
-  picking.value[group.id] = undefined
-  void run(group.id, () => api.addGroupMember(props.projectId, session.environment, group.id, userId))
-}
-function removeMember(group: GroupView, userId: string) {
-  void run(group.id, () => api.removeGroupMember(props.projectId, session.environment, group.id, userId))
+function unmap(group: EnvironmentGroup) {
+  void run(group.name, () => api.unmapGroup(props.projectId, session.environment, group.name),
+    `${group.name} is the Gears group of the same name again.`)
 }
 const title = computed(() => `Groups in ${environmentName(session.environment)}`)
 </script>
 
 <template>
   <TCard :title="title" class="mb-0" flush
-    subtitle="Members put together, for pages, models and file categories. Each environment has its own groups.">
+    subtitle="The group names this project's pages, models and file categories use. A name is the Gears group of the same name unless this environment maps it to others.">
     <template v-if="isOwner" #actions>
-      <TButton size="sm" icon="users-plus" label="New group" @click="open(null)" />
+      <TButton size="sm" icon="arrows-split" label="Map a name" @click="openMap(null)" />
     </template>
     <TAlert v-if="error" color="error" :title="error" class="m-3" />
-    <p v-if="!groups.length && !loading" class="text-secondary small p-3 mb-0">No groups in {{ environmentName(session.environment) }} yet.</p>
-    <div v-for="group in groups" :key="group.id" class="p-3 border-bottom">
+    <p v-if="!names.length && !loading" class="text-secondary small p-3 mb-0">
+      No groups yet. An admin makes them in Administration › Users › Groups.
+    </p>
+    <div v-for="group in sorted" :key="group.name" class="p-3 border-bottom">
       <div class="d-flex align-items-start gap-2">
-        <TIcon name="users-group" class="text-secondary mt-1" />
+        <TIcon :name="unmatched(group) ? 'alert-triangle' : 'users-group'" :class="unmatched(group) ? 'text-warning mt-1' : 'text-secondary mt-1'" />
         <div class="flex-grow-1">
-          <div class="fw-medium">{{ group.name }}</div>
-          <div v-if="group.description" class="small text-secondary">{{ group.description }}</div>
+          <div class="d-flex align-items-center gap-2">
+            <span class="fw-medium">{{ group.name }}</span>
+            <TBadge v-if="group.used" color="info" variant="soft" label="Used" title="A page, model or file category here names this group." />
+            <TBadge v-if="group.mapped" color="neutral" variant="soft" icon="arrows-split" label="Mapped" />
+          </div>
+          <div class="small text-secondary">{{ what(group) }}</div>
         </div>
         <template v-if="isOwner">
-          <TButton size="sm" variant="ghost" color="neutral" icon="pencil" square :aria-label="`Edit ${group.name}`" title="Rename" @click="open(group)" />
-          <TButton size="sm" variant="ghost" color="error" icon="trash" square :loading="busy === group.id" :aria-label="`Delete ${group.name}`" title="Delete" @click="remove(group)" />
+          <TButton size="sm" variant="ghost" color="neutral" icon="pencil" square :aria-label="`Map ${group.name}`" title="Map" @click="openMap(group)" />
+          <TButton v-if="group.mapped" size="sm" variant="ghost" color="neutral" icon="arrow-back-up" square :loading="busy === group.name"
+            :aria-label="`Forget ${group.name}'s map`" title="Back to the group of the same name" @click="unmap(group)" />
         </template>
       </div>
       <div class="d-flex flex-wrap align-items-center gap-1 mt-2 ms-4">
-        <span v-if="!group.members.length" class="small text-secondary">No members.</span>
-        <TBadge v-for="id in group.members" :key="id" color="neutral" variant="soft">
-          {{ memberOf(id)?.name ?? 'A former member' }}
-          <button v-if="isOwner" type="button" class="btn-close btn-close-sm ms-1 align-middle" :aria-label="`Take ${memberOf(id)?.name ?? 'them'} out of ${group.name}`"
-            @click="removeMember(group, id)" />
-        </TBadge>
-        <form v-if="isOwner && candidates(group).length" class="d-flex gap-1 ms-2" style="min-width: 16rem" @submit.prevent="addMember(group)">
-          <TSelectMenu v-model="picking[group.id]" :items="candidates(group)" size="sm" placeholder="Add a member…" search-placeholder="Search members…"
-            :aria-label="`Member to add to ${group.name}`" />
-          <TButton type="submit" size="sm" variant="outline" icon="user-plus" square :disabled="!picking[group.id]" :aria-label="`Add to ${group.name}`" />
-        </form>
+        <span v-if="!group.members.length" class="small text-secondary">Nobody.</span>
+        <TBadge v-for="id in group.members" :key="id" color="neutral" variant="soft" :label="nameOf(id)" />
       </div>
     </div>
 
-    <TModal v-model:open="editorOpen" :title="editing ? `Edit ${editing.name}` : `A group in ${environmentName(session.environment)}`" size="sm">
+    <TModal v-model:open="mapOpen" :title="form.fixedName ? `${form.name} in ${environmentName(session.environment)}` : `Map a name in ${environmentName(session.environment)}`" size="sm">
       <div class="vstack gap-3">
-        <TFormField label="Name" description="Letters, digits, spaces, dashes and underscores." required>
+        <TFormField v-if="!form.fixedName" label="Name" description="The name the project's pages, models or file categories use." required>
           <TInput v-model="form.name" placeholder="Finance" />
         </TFormField>
-        <TFormField label="Description">
-          <TInput v-model="form.description" placeholder="Who's in it, and what for" />
+        <TFormField label="Gears groups" description="Who's in any of these is in the name here. None: nobody is.">
+          <TSelectMenu v-model="form.groupIds" :items="groupItems" multiple placeholder="Choose groups…" search-placeholder="Search groups…" aria-label="Gears groups" />
         </TFormField>
       </div>
       <template #footer="{ close }">
         <TButton color="neutral" variant="ghost" label="Cancel" @click="close" />
-        <TButton icon="check" :label="editing ? 'Save' : 'Make'" :loading="busy === 'save'" :disabled="!form.name.trim()" @click="save" />
+        <TButton icon="check" label="Save" :loading="busy === 'map'" :disabled="!form.name.trim()" @click="saveMap" />
       </template>
     </TModal>
   </TCard>

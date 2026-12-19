@@ -73,11 +73,9 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
         string authorize;
         using (var anonymous = _clientFactory(new Uri(server + "/"), ""))
             authorize = (await anonymous.CliPagesAsync(cancel))?.AuthorizeUrl ?? $"{server}/cli/authorize";
-        var port = FreePort();
+        var (listener, port) = Listen();
+        using var _ = listener;
         var redirect = $"http://127.0.0.1:{port}/callback";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-        listener.Start();
         var url = $"{authorize}?redirect_uri={Uri.EscapeDataString(redirect)}&code_challenge={challenge}&code_challenge_method=S256"
             + $"&state={state}&name={Uri.EscapeDataString(TokenName)}";
         if (!_openBrowser(url))
@@ -156,6 +154,29 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
         context.Response.ContentLength64 = page.Length;
         context.Response.OutputStream.Write(page);
         context.Response.Close();
+    }
+
+    /// <summary>
+    /// A listener on a free loopback port. The port is free when asked for, but something else can
+    /// take it before the listener starts: then another one is tried.
+    /// </summary>
+    private static (HttpListener Listener, int Port) Listen()
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var port = FreePort();
+            var listener = new HttpListener();
+            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+            try
+            {
+                listener.Start();
+                return (listener, port);
+            }
+            catch (HttpListenerException) when (attempt < 5)
+            {
+                listener.Close();
+            }
+        }
     }
 
     private static int FreePort()

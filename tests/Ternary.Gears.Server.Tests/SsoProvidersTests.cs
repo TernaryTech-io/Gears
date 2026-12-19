@@ -19,7 +19,7 @@ public partial class SsoTests
         var provider = await AddProviderAsync(admin, idp, b => { b["vendor"] = "Google"; b["justInTime"] = true; });
         Assert.Equal(("Google", "hd"), (provider.GetProperty("vendor").GetString(), provider.GetProperty("groupsClaim").GetString()));
         var shop = await ProjectAsync(admin, "Shop");
-        await MapAsync(admin, provider.GetProperty("id").GetString()!, new { group = "example.com", target = "ProjectRole", projectId = shop, role = "Builder" });
+        await MapToRoleAsync(admin, provider.GetProperty("id").GetString()!, "example.com", shop, "Builder");
 
         // A Workspace account in the mapped domain gets in, with the role.
         idp.User = new FakeUser("g-1", "pat@example.com", true, "Pat", Hd: "example.com");
@@ -76,7 +76,7 @@ public partial class SsoTests
 
         // Past Entra's limit, the groups come from Graph, page by page.
         var shop = await ProjectAsync(admin, "Shop");
-        await MapAsync(admin, provider.GetProperty("id").GetString()!, new { group = "group-4", target = "ProjectRole", projectId = shop, role = "Editor" });
+        await MapToRoleAsync(admin, provider.GetProperty("id").GetString()!, "group-4", shop, "Editor");
         idp.User = new FakeUser("pairwise-1", "pat@contoso.com", null, "Pat", Tid: tenant, Oid: "oid-1",
             Groups: ["group-1", "group-2", "group-3", "group-4", "group-5"], GroupsOverage: true);
         Assert.Equal("/projects", (await SsoAsync(new Browser(app))).Location);
@@ -116,7 +116,7 @@ public partial class SsoTests
         }, Json));
         Assert.Equal("read:user user:email read:org", provider.GetProperty("scopes").GetString());
         var shop = await ProjectAsync(admin, "Shop");
-        await MapAsync(admin, provider.GetProperty("id").GetString()!, new { group = "acme/ops", target = "ProjectRole", projectId = shop, role = "Builder" });
+        await MapToRoleAsync(admin, provider.GetProperty("id").GetString()!, "acme/ops", shop, "Builder");
 
         // Teams come page by page; the second gives the role.
         gitHub.User = new FakeGitHubUser(4242, "pat", "Pat Example", [("old@example.com", false, true), ("pat@example.com", true, true)], ["acme"], ["acme/builders", "acme/ops"]);
