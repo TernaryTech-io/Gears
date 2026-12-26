@@ -1,51 +1,30 @@
-[submodule "src/Framework"]
-	path = src/Framework
-	url = https://git.ternarytech.io/TernaryTech/Gears.Framework.git
-[submodule "src/Core"]
-	path = src/Core
-	url = https://git.ternarytech.io/TernaryTech/Gears.Core.git
-[submodule "src/Server"]
-	path = src/Server
-	url = https://git.ternarytech.io/TernaryTech/Gears.Server.git
-[submodule "src/Studio"]
-	path = src/Studio
-	url = https://git.ternarytech.io/TernaryTech/Gears.Studio.git
-[submodule "src/Gears.UI"]
-	path = src/Gears.UI
-	url = https://git.ternarytech.io/TernaryTech/Gears.UI.git
-[submodule "src/Cli"]
-	path = src/Cli
-	url = https://git.ternarytech.io/TernaryTech/Gears.Cli.git
-[submodule "src/Templates"]
-	path = src/Templates
-	url = https://git.ternarytech.io/TernaryTech/Gears.Templates.git
 [submodule "src/Connectors/Gears.Connectors.Box"]
 	path = src/Connectors/Gears.Connectors.Box
-	url = https://git.ternarytech.io/TernaryTech/Gears.Connectors.Box.git
+	url = https://https://github.com/TernaryTech-io/Gears.Connectors.Box.git
 [submodule "src/Connectors/Gears.Connectors.Dropbox"]
 	path = src/Connectors/Gears.Connectors.Dropbox
-	url = https://git.ternarytech.io/TernaryTech/Gears.Connectors.Dropbox.git
+	url = https://https://github.com/TernaryTech-io/Gears.Connectors.Dropbox.git
 [submodule "src/Connectors/Gears.Connectors.Elasticsearch"]
 	path = src/Connectors/Gears.Connectors.Elasticsearch
-	url = https://git.ternarytech.io/TernaryTech/Gears.Connectors.Elasticsearch.git
+	url = https://https://github.com/TernaryTech-io/Gears.Connectors.Elasticsearch.git
 [submodule "src/Connectors/Gears.Connectors.GoogleDrive"]
 	path = src/Connectors/Gears.Connectors.GoogleDrive
-	url = https://git.ternarytech.io/TernaryTech/Gears.Connectors.GoogleDrive.git
+	url = https://https://github.com/TernaryTech-io/Gears.Connectors.GoogleDrive.git
 [submodule "src/Connectors/Gears.Connectors.Microsoft365"]
 	path = src/Connectors/Gears.Connectors.Microsoft365
-	url = https://git.ternarytech.io/TernaryTech/Gears.Connectors.Microsoft365.git
+	url = https://https://github.com/TernaryTech-io/Gears.Connectors.Microsoft365.git
 [submodule "src/Connectors/Gears.Connectors.OpenSearch"]
 	path = src/Connectors/Gears.Connectors.OpenSearch
-	url = https://git.ternarytech.io/TernaryTech/Gears.Connectors.OpenSearch.git
+	url = https://https://github.com/TernaryTech-io/Gears.Connectors.OpenSearch.git
 [submodule "src/Connectors/Gears.Connectors.S3"]
 	path = src/Connectors/Gears.Connectors.S3
-	url = https://git.ternarytech.io/TernaryTech/Gears.Connectors.S3.git
+	url = https://https://github.com/TernaryTech-io/Gears.Connectors.S3.git
 [submodule "src/Connectors/Gears.Connectors.Sftp"]
 	path = src/Connectors/Gears.Connectors.Sftp
-	url = https://git.ternarytech.io/TernaryTech/Gears.Connectors.Sftp.git
+	url = https://https://github.com/TernaryTech-io/Gears.Connectors.Sftp.git
 [submodule "src/Connectors/Gears.Connectors.Smb"]
 	path = src/Connectors/Gears.Connectors.Smb
-	url = https://git.ternarytech.io/TernaryTech/Gears.Connectors.Smb.git
+	url = https://https://github.com/TernaryTech-io/Gears.Connectors.Smb.git
 [submodule "src/Connectors/Gears.Connectors.WebDav"]
 	path = src/Connectors/Gears.Connectors.WebDav
-	url = https://git.ternarytech.io/TernaryTech/Gears.Connectors.WebDav.git
+	url = https://https://github.com/TernaryTech-io/Gears.Connectors.WebDav.git

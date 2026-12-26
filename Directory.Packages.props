@@ -102,13 +102,25 @@
   </ItemGroup>
   <PropertyGroup Label="Gears">
     <!--
-      The one version of Gears, its framework (Gears.Data, Gears.Code) and its connectors:
+      The one version of Gears framework 
       VersionPrefix in Directory.Build.props. It's also the one Gears writes into the projects it
       generates (stamped into Gears.Core, see its csproj).
     -->
-    <GearsDataVersion>$(VersionPrefix)</GearsDataVersion>
+    <GearsFrameworkVersion>0.2.0</GearsFrameworkVersion>
+    <GearsVersion>$(VersionPrefix)</GearsVersion>
   </PropertyGroup>
   <ItemGroup Label="Ternary: the CLI's command library, its own repository and version (nuget.org)">
     <PackageVersion Include="Ternary.Cmd" Version="10.0.6" />
+    <PackageVersion Include="Gears.Framework" Version="$(GearsFrameworkVersion)" />
+    <PackageVersion Include="Gears.Data.Cosmos" Version="$(GearsFrameworkVersion)" />
+    <PackageVersion Include="Gears.Data.Csv" Version="$(GearsFrameworkVersion)" />
+    <PackageVersion Include="Gears.Data.DuckDb" Version="$(GearsFrameworkVersion)" />
+    <PackageVersion Include="Gears.Data.LiteDb" Version="$(GearsFrameworkVersion)" />
+    <PackageVersion Include="Gears.Data.MongoDb" Version="$(GearsFrameworkVersion)" />
+    <PackageVersion Include="Gears.Data.MsSql" Version="$(GearsFrameworkVersion)" />
+    <PackageVersion Include="Gears.Data.PgSql" Version="$(GearsFrameworkVersion)" />
+    <PackageVersion Include="Gears.Data.Snowflake" Version="$(GearsFrameworkVersion)" />
+    <PackageVersion Include="Gears.Data.Spreadsheet" Version="$(GearsFrameworkVersion)" />
+    <PackageVersion Include="Gears.Data.Sqlite" Version="$(GearsFrameworkVersion)" />
   </ItemGroup>
 </Project>
