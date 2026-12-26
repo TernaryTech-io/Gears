@@ -1,0 +1,35 @@
+# The packages of the NuGet feed generated projects restore Gears.* from: the Docker image's
+# /app/packages (Dockerfile) and artifacts/packages (build/pack-local.ps1). Generated projects
+# take every Gears.* package from that feed only (their nuget.config), so a package missing
+# here, or a Gears.* dependency of one, fails their restore (NU1101). build/check-feed.cs
+# checks the feed against this list and the packages' own dependencies.
+#
+# pack: built from this repository and its submodules at GearsDataVersion (Directory.Packages.props).
+
+# Gears itself, and the connectors shipped with it (in every generated API and Worker).
+pack Gears.Core
+pack Gears.Connectors.S3
+pack Gears.Connectors.Smb
+pack Gears.Connectors.Sftp
+pack Gears.Connectors.WebDav
+pack Gears.Connectors.OpenSearch
+pack Gears.Connectors.Elasticsearch
+pack Gears.Connectors.GoogleDrive
+pack Gears.Connectors.Microsoft365
+pack Gears.Connectors.Box
+pack Gears.Connectors.Dropbox
+
+# The framework (src/Framework): the data layer, its providers and the code generator.
+pack Gears.Data.Core
+pack Gears.Code.Core
+pack Gears.Data.Sqlite
+pack Gears.Data.MsSql
+pack Gears.Data.PgSql
+pack Gears.Data.MySql
+pack Gears.Data.MongoDb
+pack Gears.Data.LiteDb
+pack Gears.Data.DuckDb
+pack Gears.Data.Snowflake
+pack Gears.Data.Cosmos
+pack Gears.Data.Csv
+pack Gears.Data.Spreadsheet

@@ -1,0 +1,67 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Cli/Gears.Cli.csproj" />
+    <Project Path="src/Core/Gears.Core.csproj" />
+    <Project Path="src/Server/Gears.Server.csproj" />
+  </Folder>
+  <Folder Name="/src/Connectors/">
+    <Project Path="src/Connectors/Gears.Connectors.Box/Gears.Connectors.Box.csproj" />
+    <Project Path="src/Connectors/Gears.Connectors.Dropbox/Gears.Connectors.Dropbox.csproj" />
+    <Project Path="src/Connectors/Gears.Connectors.Elasticsearch/Gears.Connectors.Elasticsearch.csproj" />
+    <Project Path="src/Connectors/Gears.Connectors.GoogleDrive/Gears.Connectors.GoogleDrive.csproj" />
+    <Project Path="src/Connectors/Gears.Connectors.Microsoft365/Gears.Connectors.Microsoft365.csproj" />
+    <Project Path="src/Connectors/Gears.Connectors.OpenSearch/Gears.Connectors.OpenSearch.csproj" />
+    <Project Path="src/Connectors/Gears.Connectors.S3/Gears.Connectors.S3.csproj" />
+    <Project Path="src/Connectors/Gears.Connectors.Sftp/Gears.Connectors.Sftp.csproj" />
+    <Project Path="src/Connectors/Gears.Connectors.Smb/Gears.Connectors.Smb.csproj" />
+    <Project Path="src/Connectors/Gears.Connectors.WebDav/Gears.Connectors.WebDav.csproj" />
+  </Folder>
+  <Folder Name="/src/Framework/">
+    <Project Path="src/Framework/src/Code/Core/Gears.Code.Core.csproj" />
+    <Project Path="src/Framework/src/Data/Core/Gears.Data.Core.csproj" />
+  </Folder>
+  <Folder Name="/src/Framework/Providers/">
+    <Project Path="src/Framework/src/Data/Providers/Gears.Data.Cosmos/Gears.Data.Cosmos.csproj" />
+    <Project Path="src/Framework/src/Data/Providers/Gears.Data.Csv/Gears.Data.Csv.csproj" />
+    <Project Path="src/Framework/src/Data/Providers/Gears.Data.DuckDb/Gears.Data.DuckDb.csproj" />
+    <Project Path="src/Framework/src/Data/Providers/Gears.Data.LiteDb/Gears.Data.LiteDb.csproj" />
+    <Project Path="src/Framework/src/Data/Providers/Gears.Data.MongoDb/Gears.Data.MongoDb.csproj" />
+    <Project Path="src/Framework/src/Data/Providers/Gears.Data.MsSql/Gears.Data.MsSql.csproj" />
+    <Project Path="src/Framework/src/Data/Providers/Gears.Data.MySql/Gears.Data.MySql.csproj" />
+    <Project Path="src/Framework/src/Data/Providers/Gears.Data.PgSql/Gears.Data.PgSql.csproj" />
+    <Project Path="src/Framework/src/Data/Providers/Gears.Data.Snowflake/Gears.Data.Snowflake.csproj" />
+    <Project Path="src/Framework/src/Data/Providers/Gears.Data.Spreadsheet/Gears.Data.Spreadsheet.csproj" />
+    <Project Path="src/Framework/src/Data/Providers/Gears.Data.Sqlite/Gears.Data.Sqlite.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Gears.Connectors.Box.Tests/Gears.Connectors.Box.Tests.csproj" />
+    <Project Path="tests/Gears.Connectors.Dropbox.Tests/Gears.Connectors.Dropbox.Tests.csproj" />
+    <Project Path="tests/Gears.Connectors.Elasticsearch.Tests/Gears.Connectors.Elasticsearch.Tests.csproj" />
+    <Project Path="tests/Gears.Connectors.GoogleDrive.Tests/Gears.Connectors.GoogleDrive.Tests.csproj" />
+    <Project Path="tests/Gears.Connectors.Microsoft365.Tests/Gears.Connectors.Microsoft365.Tests.csproj" />
+    <Project Path="tests/Gears.Connectors.OpenSearch.Tests/Gears.Connectors.OpenSearch.Tests.csproj" />
+    <Project Path="tests/Gears.Connectors.S3.Tests/Gears.Connectors.S3.Tests.csproj" />
+    <Project Path="tests/Gears.Connectors.Sftp.Tests/Gears.Connectors.Sftp.Tests.csproj" />
+    <Project Path="tests/Gears.Connectors.Smb.Tests/Gears.Connectors.Smb.Tests.csproj" />
+    <Project Path="tests/Gears.Connectors.WebDav.Tests/Gears.Connectors.WebDav.Tests.csproj" />
+    <Project Path="tests/Gears.Core.Tests/Gears.Core.Tests.csproj" />
+    <Project Path="tests/Gears.Pipelines.Tests/Gears.Pipelines.Tests.csproj" />
+    <Project Path="tests/Gears.Server.Tests/Gears.Server.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Framework/">
+    <Project Path="src/Framework/src/Code/tests/Gears.Code.Core.Tests.csproj" />
+    <Project Path="src/Framework/src/Data/tests/Gears.Data.Code.Tests/Gears.Data.Code.Tests.csproj" />
+    <Project Path="src/Framework/src/Data/tests/Gears.Data.Cosmos.Tests/Gears.Data.Cosmos.Tests.csproj" />
+    <Project Path="src/Framework/src/Data/tests/Gears.Data.Csv.Tests/Gears.Data.Csv.Tests.csproj" />
+    <Project Path="src/Framework/src/Data/tests/Gears.Data.DuckDb.Tests/Gears.Data.DuckDb.Tests.csproj" />
+    <Project Path="src/Framework/src/Data/tests/Gears.Data.LiteDb.Tests/Gears.Data.LiteDb.Tests.csproj" />
+    <Project Path="src/Framework/src/Data/tests/Gears.Data.MongoDb.Tests/Gears.Data.MongoDb.Tests.csproj" />
+    <Project Path="src/Framework/src/Data/tests/Gears.Data.MsSql.Tests/Gears.Data.MsSql.Tests.csproj" />
+    <Project Path="src/Framework/src/Data/tests/Gears.Data.MySql.Tests/Gears.Data.MySql.Tests.csproj" />
+    <Project Path="src/Framework/src/Data/tests/Gears.Data.PgSql.Tests/Gears.Data.PgSql.Tests.csproj" />
+    <Project Path="src/Framework/src/Data/tests/Gears.Data.Query.Tests/Gears.Data.Query.Tests.csproj" />
+    <Project Path="src/Framework/src/Data/tests/Gears.Data.Snowflake.Tests/Gears.Data.Snowflake.Tests.csproj" />
+    <Project Path="src/Framework/src/Data/tests/Gears.Data.Spreadsheet.Tests/Gears.Data.Spreadsheet.Tests.csproj" />
+    <Project Path="src/Framework/src/Data/tests/Gears.Data.Sqlite.Tests/Gears.Data.Sqlite.Tests.csproj" />
+  </Folder>
+</Solution>

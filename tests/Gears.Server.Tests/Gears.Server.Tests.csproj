@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <!-- An S3-compatible server (RustFS) for the connectors exit test. -->
+    <PackageReference Include="Testcontainers" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- An AI provider in memory (AI-Studio-Plan), the Core tests' own. -->
+    <Compile Include="..\Gears.Core.Tests\FakeAiProvider.cs" Link="FakeAiProvider.cs" />
+    <!-- Google Drive's fake, compiled in: the connector itself is only ever an installed package here. -->
+    <Compile Include="..\..\src\Connectors\Gears.Connectors.GoogleDrive\Testing\FakeGoogleDrive.cs" Link="FakeGoogleDrive.cs" />
+    <!-- OneDrive and SharePoint's fake, likewise. -->
+    <Compile Include="..\..\src\Connectors\Gears.Connectors.Microsoft365\Testing\FakeMicrosoftGraph.cs" Link="FakeMicrosoftGraph.cs" />
+    <!-- Box's fake, likewise. -->
+    <Compile Include="..\..\src\Connectors\Gears.Connectors.Box\Testing\FakeBox.cs" Link="FakeBox.cs" />
+    <!-- Dropbox's fake, likewise. -->
+    <Compile Include="..\..\src\Connectors\Gears.Connectors.Dropbox\Testing\FakeDropbox.cs" Link="FakeDropbox.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Server\Gears.Server.csproj" />
+    <ProjectReference Include="..\..\src\Cli\Gears.Cli.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Integration tests build and run real projects: four at a time keeps the machine usable. -->
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

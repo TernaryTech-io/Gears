@@ -1,0 +1,19 @@
+# Only the sources go into the build: no build output, local data or dependencies.
+**/bin/
+**/obj/
+**/node_modules/
+**/.vs/
+**/*.user
+**/.git
+.github/
+tests/
+src/Framework/src/Code/tests/
+src/Framework/src/Data/tests/
+artifacts/
+resources/
+src/Studio/.vite/
+src/Studio/e2e/
+src/Server/data/
+src/Server/wwwroot/
+.env
+.npm-token

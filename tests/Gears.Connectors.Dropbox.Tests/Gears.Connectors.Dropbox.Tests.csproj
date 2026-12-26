@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Connectors\Gears.Connectors.Dropbox\Gears.Connectors.Dropbox.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <PropertyGroup Condition="Exists('..\..\src\Framework\src\Data\tests\Gears.Data.Tests.Shared\Suites\StorageProviderTestsBase.cs') and Exists('..\..\src\Framework\src\Data\tests\Gears.Data.Tests.Shared\Infrastructure\ForwardOnlyStream.cs')">
+    <DefineConstants>$(DefineConstants);HAS_SHARED_STORAGE_CONTRACT</DefineConstants>
+  </PropertyGroup>
+
+  <!-- The storage contract every storage provider keeps, from Gears.Data's shared test sources. -->
+  <ItemGroup Condition="Exists('..\..\src\Framework\src\Data\tests\Gears.Data.Tests.Shared\Suites\StorageProviderTestsBase.cs') and Exists('..\..\src\Framework\src\Data\tests\Gears.Data.Tests.Shared\Infrastructure\ForwardOnlyStream.cs')">
+    <Compile Include="..\..\src\Framework\src\Data\tests\Gears.Data.Tests.Shared\Suites\StorageProviderTestsBase.cs" Link="Contract\StorageProviderTestsBase.cs" />
+    <Compile Include="..\..\src\Framework\src\Data\tests\Gears.Data.Tests.Shared\Infrastructure\ForwardOnlyStream.cs" Link="Contract\ForwardOnlyStream.cs" />
+  </ItemGroup>
+
+</Project>
