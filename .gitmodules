@@ -10,6 +10,9 @@
 [submodule "src/Studio"]
 	path = src/Studio
 	url = https://git.ternarytech.io/TernaryTech/Gears.Studio.git
+[submodule "src/Gears.UI"]
+	path = src/Gears.UI
+	url = https://git.ternarytech.io/TernaryTech/Gears.UI.git
 [submodule "src/Cli"]
 	path = src/Cli
 	url = https://git.ternarytech.io/TernaryTech/Gears.Cli.git
