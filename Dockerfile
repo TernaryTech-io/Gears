@@ -17,8 +17,9 @@ WORKDIR /src/src/Studio
 COPY src/Studio/package.json src/Studio/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY src/Studio/ ./
-# Builds into ../Server/wwwroot (vite.config.ts).
-RUN npm run build
+# Builds into ../Server/wwwroot (vite.config.ts). Node's own heap limit depends on the machine's
+# memory, and is too small for this build on one with 12 GB.
+RUN NODE_OPTIONS=--max-old-space-size=4096 npm run build
 
 # ---- The server, and the package feed for generated projects -----------------------------------
 FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS build
