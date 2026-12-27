@@ -18,7 +18,7 @@ A self-hosted low-code builder for data-driven apps. What's left to build is in
 | `src/Connectors/` | The connectors: S3, SFTP, SMB, WebDAV, OpenSearch and Elasticsearch ship with Gears; Box, Dropbox, Google Drive and Microsoft 365 are installed as packages. |
 | `src/Templates` | The templates generated projects and connectors are made from. |
 | `src/Framework` | Gears.Data (the data layer, its query engine and API, and a provider per database) and Gears.Code (the code generator). Formerly Ternary.Data and Ternary.Code. |
-| `tests/` | xunit.v3: Core services on SQLite (plus other providers on demand) and server integration tests. |
+| `src/Server/tests` | xunit.v3: the server's tests, in its own repository like the rest of it. |
 
 Everything under `src/` is a git submodule, each its own repository (`.gitmodules`); the framework
 has submodules of its own. Get them all with `git clone --recurse-submodules`, or in a clone:
@@ -321,7 +321,10 @@ gears db migrate                                # your own database; gears db up
 ## Tests
 
 ```
-dotnet test Gears.slnx
+cd src/Server
+bash eng/test-feed.sh      # once, and after a package version changes: the packages for tests that build projects
+cd tests
+dotnet test --project Gears.Server.Tests
 ```
 
 These are the server's tests. Gears.Core's, the pipelines' and each connector's are in their own
@@ -352,10 +355,10 @@ The tests marked `Category=Integration` include:
   - the Viewer runs hand-written SQL;
   - the Viewer is refused writes.
 
-Each takes about a minute and needs the local package feed. Use
-`--filter "Category!=Integration"` to skip them.
+Each takes about a minute and needs the packages `eng/test-feed.sh` gets. Use
+`--filter-not-trait "Category=Integration"` to skip them.
 
-`ProviderTests` also runs the core flow against database servers when these hold a connection
+Gears.Core's `ProviderTests` also runs the core flow against database servers when these hold a connection
 string with a `{db}` placeholder:
 - `GEARS_TEST_PGSQL`, e.g. `Host=localhost;Port=5432;Username=postgres;Password=…;Database={db}`
 - `GEARS_TEST_MONGODB`, e.g. `mongodb://localhost:27017/{db}?directConnection=true`

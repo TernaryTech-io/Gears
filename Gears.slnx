@@ -1,22 +1,8 @@
 <Solution>
   <Folder Name="/src/">
-    <Project Path="src/Cli/Gears.Cli.csproj" />
-    <Project Path="src/Core/Gears.Core.csproj" />
     <Project Path="src/Server/Gears.Server.csproj" />
   </Folder>
-  <Folder Name="/src/Connectors/">
-    <Project Path="src/Connectors/Gears.Connectors.Box/Gears.Connectors.Box.csproj" />
-    <Project Path="src/Connectors/Gears.Connectors.Dropbox/Gears.Connectors.Dropbox.csproj" />
-    <Project Path="src/Connectors/Gears.Connectors.Elasticsearch/Gears.Connectors.Elasticsearch.csproj" />
-    <Project Path="src/Connectors/Gears.Connectors.GoogleDrive/Gears.Connectors.GoogleDrive.csproj" />
-    <Project Path="src/Connectors/Gears.Connectors.Microsoft365/Gears.Connectors.Microsoft365.csproj" />
-    <Project Path="src/Connectors/Gears.Connectors.OpenSearch/Gears.Connectors.OpenSearch.csproj" />
-    <Project Path="src/Connectors/Gears.Connectors.S3/Gears.Connectors.S3.csproj" />
-    <Project Path="src/Connectors/Gears.Connectors.Sftp/Gears.Connectors.Sftp.csproj" />
-    <Project Path="src/Connectors/Gears.Connectors.Smb/Gears.Connectors.Smb.csproj" />
-    <Project Path="src/Connectors/Gears.Connectors.WebDav/Gears.Connectors.WebDav.csproj" />
-  </Folder>
   <Folder Name="/tests/">
-    <Project Path="tests/Gears.Server.Tests/Gears.Server.Tests.csproj" />
+    <Project Path="src/Server/tests/Gears.Server.Tests/Gears.Server.Tests.csproj" />
   </Folder>
 </Solution>
