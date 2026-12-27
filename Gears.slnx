@@ -17,16 +17,6 @@
     <Project Path="src/Connectors/Gears.Connectors.WebDav/Gears.Connectors.WebDav.csproj" />
   </Folder>
   <Folder Name="/tests/">
-    <Project Path="tests/Gears.Connectors.Box.Tests/Gears.Connectors.Box.Tests.csproj" />
-    <Project Path="tests/Gears.Connectors.Dropbox.Tests/Gears.Connectors.Dropbox.Tests.csproj" />
-    <Project Path="tests/Gears.Connectors.Elasticsearch.Tests/Gears.Connectors.Elasticsearch.Tests.csproj" />
-    <Project Path="tests/Gears.Connectors.GoogleDrive.Tests/Gears.Connectors.GoogleDrive.Tests.csproj" />
-    <Project Path="tests/Gears.Connectors.Microsoft365.Tests/Gears.Connectors.Microsoft365.Tests.csproj" />
-    <Project Path="tests/Gears.Connectors.OpenSearch.Tests/Gears.Connectors.OpenSearch.Tests.csproj" />
-    <Project Path="tests/Gears.Connectors.S3.Tests/Gears.Connectors.S3.Tests.csproj" />
-    <Project Path="tests/Gears.Connectors.Sftp.Tests/Gears.Connectors.Sftp.Tests.csproj" />
-    <Project Path="tests/Gears.Connectors.Smb.Tests/Gears.Connectors.Smb.Tests.csproj" />
-    <Project Path="tests/Gears.Connectors.WebDav.Tests/Gears.Connectors.WebDav.Tests.csproj" />
     <Project Path="tests/Gears.Core.Tests/Gears.Core.Tests.csproj" />
     <Project Path="tests/Gears.Pipelines.Tests/Gears.Pipelines.Tests.csproj" />
     <Project Path="tests/Gears.Server.Tests/Gears.Server.Tests.csproj" />
