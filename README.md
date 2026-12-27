@@ -282,7 +282,7 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     Page Builder's canvas (`/kitchen-sink?builder=1`), which draws pages with the app's own
     components: each component must take the same columns as in the app, and selecting, steps,
     folding and dragging must work.
-  - The kitchen sink's copy of the component catalog is checked by `CatalogFixtureTests`; after a
+  - The kitchen sink's copy of the component catalog is checked by Gears.Core's `CatalogFixtureTests`; after a
     catalog change, run that test with `GEARS_UPDATE_FIXTURES=1`.
 
 ## The gears CLI
@@ -324,9 +324,10 @@ gears db migrate                                # your own database; gears db up
 dotnet test Gears.slnx
 ```
 
-Six tests are marked `Category=Integration`:
-- `ModelPipelineTests` runs the whole save pipeline on a SQLite project, with real builds,
-  migrations and commits.
+These are the server's tests. Gears.Core's, the pipelines' and each connector's are in their own
+repositories.
+
+The tests marked `Category=Integration` include:
 - `RoundTripTests` runs the CLI workflows against an in-memory server: a Studio save, clone, push,
   pull, then the refused cases.
 - `PromotionTests` promotes a SQLite project through Testing and Production:

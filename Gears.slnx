@@ -17,8 +17,6 @@
     <Project Path="src/Connectors/Gears.Connectors.WebDav/Gears.Connectors.WebDav.csproj" />
   </Folder>
   <Folder Name="/tests/">
-    <Project Path="tests/Gears.Core.Tests/Gears.Core.Tests.csproj" />
-    <Project Path="tests/Gears.Pipelines.Tests/Gears.Pipelines.Tests.csproj" />
     <Project Path="tests/Gears.Server.Tests/Gears.Server.Tests.csproj" />
   </Folder>
 </Solution>
