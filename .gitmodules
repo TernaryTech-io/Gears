@@ -1,0 +1,6 @@
+[submodule "src/Server"]
+	path = src/Server
+	url = https://github.com/TernaryTech-io/Gears.Server.git
+[submodule "src/Studio"]
+	path = src/Studio
+	url = https://github.com/TernaryTech-io/Gears.Studio.git

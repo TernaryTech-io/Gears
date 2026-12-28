@@ -106,12 +106,13 @@
       VersionPrefix in Directory.Build.props. It's also the one Gears writes into the projects it
       generates (stamped into Gears.Core, see its csproj).
     -->
-    <GearsFrameworkVersion>0.2.0</GearsFrameworkVersion>
-    <GearsVersion>$(VersionPrefix)</GearsVersion>
+    <GearsFrameworkVersion>0.3.3</GearsFrameworkVersion>
+    <GearsCoreVersion>0.2.4</GearsCoreVersion>
   </PropertyGroup>
   <ItemGroup Label="Ternary: the CLI's command library, its own repository and version (nuget.org)">
     <PackageVersion Include="Ternary.Cmd" Version="10.0.6" />
     <PackageVersion Include="Gears.Framework" Version="$(GearsFrameworkVersion)" />
+    <PackageVersion Include="Gears.Core" Version="$(GearsCoreVersion)" />
     <PackageVersion Include="Gears.Data.Cosmos" Version="$(GearsFrameworkVersion)" />
     <PackageVersion Include="Gears.Data.Csv" Version="$(GearsFrameworkVersion)" />
     <PackageVersion Include="Gears.Data.DuckDb" Version="$(GearsFrameworkVersion)" />
@@ -122,5 +123,9 @@
     <PackageVersion Include="Gears.Data.Snowflake" Version="$(GearsFrameworkVersion)" />
     <PackageVersion Include="Gears.Data.Spreadsheet" Version="$(GearsFrameworkVersion)" />
     <PackageVersion Include="Gears.Data.Sqlite" Version="$(GearsFrameworkVersion)" />
+    <PackageVersion Include="Gears.Connectors.S3" Version="0.1.3" />
+    <PackageVersion Include="Gears.Connectors.Sftp" Version="0.1.3" />
+    <PackageVersion Include="Gears.Connectors.Smb" Version="0.1.3" />  
+    <PackageVersion Include="Gears.Connectors.WebDav" Version="0.1.3" />  
   </ItemGroup>
 </Project>
