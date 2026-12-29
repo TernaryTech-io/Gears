@@ -43,6 +43,63 @@ cd ../Server && dotnet run                     # http://localhost:5180, Developm
 Rerun `pack-local.ps1` after changing Gears or its framework. New projects pick up the version in
 the feed; existing ones keep theirs (`Directory.Packages.props` in their repository).
 
+### With start-gears.ps1
+
+On Windows, `start-gears.ps1` starts the server (port 5180) and the Studio's dev server (port 5173),
+each in its own window, and opens the browser. Close a window to stop its server.
+
+```
+.\start-gears.ps1                      # -NoBrowser: don't open the browser
+.\start-gears.ps1 -EnvFile other.env   # settings from another file than .env
+```
+
+It gives the server the settings in `.env`, when there is one. Without one, the server uses SQLite in
+`src/Server/data`.
+
+### Settings: .env
+
+One `.env` controls Gears in Docker and through `start-gears.ps1`. `dotnet run` by itself doesn't
+read it.
+
+```
+cp .env.example .env
+```
+
+| Setting | What |
+|---|---|
+| `GEARS_HOST` | The host name people use, `gears.domain.com`. It sets `Gears:PublicUrl` to `https://gears.domain.com`, which the redirect addresses for identity providers are made from (Settings › Sign-in shows them). `GEARS_SCHEME=http` for one without TLS. |
+| `GEARS_DB_PROVIDER` | `PgSql`, `MsSql`, `MySql` or `Sqlite`. |
+| `GEARS_DB_NAME` | The database's name (`gears`). For Sqlite, its file's, without `.db`. |
+| `GEARS_DB_HOST` | The database server; for Sqlite, the folder its file is in. |
+| `GEARS_DB_USER`, `GEARS_DB_PASSWORD` | Its user (`gears`, or `sa` for MsSql) and password. Not for Sqlite. |
+| `DB_ARGS` | More for the connection string, separated by `;`: `Port=5433;Timeout=30`. |
+| `GEARS_LICENSING_MODE`, `GEARS_DEV_EDITION` | `Dev` or `Platform`, and the edition `Dev` licenses. |
+| `GEARS_DATA_PATH` | The folder for Gears' files. |
+
+The connection string is made from the parts. What differs with `start-gears.ps1`:
+
+- `GEARS_DB_HOST`, when unset, is this machine (for Sqlite, `GEARS_DATA_PATH` or `src/Server/data`), and
+  in Docker the compose file's own database. Leave it unset to use one `.env` for both.
+- For MsSql, this machine is `127.0.0.1`: with `localhost`, SQL Server's client times out on a
+  container. Use `GEARS_DB_HOST=localhost` for a SQL Server installed here that doesn't have TCP on.
+- The database server must be running already. `docker compose up -d postgres` starts only the compose
+  file's (`mssql` or `mysql` for the others). On a port other than its usual one, add
+  `DB_ARGS=Port=…`, or for MsSql `GEARS_DB_HOST=127.0.0.1,…`.
+- `GEARS_PORT` and the other Docker settings don't count: the server is always on 5180.
+- A variable set in the shell wins over `.env`, as in Docker Compose.
+
+## Run it in Docker
+
+```
+cp .env.example .env          # then change GEARS_DB_PASSWORD
+docker compose up -d
+docker compose logs gears     # the first start prints the setup link
+```
+
+Then open http://localhost:8080. `GEARS_DB_PROVIDER` picks the database. The compose files for each
+one, with OpenSearch or Elasticsearch too, are in `docker/`:
+[docker/using-docker.md](docker/using-docker.md).
+
 ## Sign-in
 
 - **The first admin** is made in the setup wizard, always with a password. It's a
@@ -127,8 +184,9 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   - A provider must be HTTPS. To try one at an `http://` address on your own machine, set
     `Gears:SignIn:AllowHttpIdentityProviders` (it's always allowed in Development).
 - **Behind a reverse proxy,** set:
-  - `Gears:PublicUrl` (`Gears__PublicUrl`) to the address people use. When it's HTTPS, Gears
-    treats every request as HTTPS, always marks the cookie Secure, and sends HSTS.
+  - `Gears:PublicUrl` (`Gears__PublicUrl`) to the address people use; `GEARS_HOST` in `.env` sets it
+    in Docker and with `start-gears.ps1`. When it's HTTPS, Gears treats every request as HTTPS,
+    always marks the cookie Secure, and sends HSTS.
   - `Gears:TrustedProxies` (`Gears__TrustedProxies__0`, …) to the proxy's address or network
     (`172.16.0.0/12` covers Docker's default networks). Without it, everyone seems to come from
     the proxy's address, so they share the sign-in rate limit, and the log shows the proxy.
@@ -261,7 +319,8 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   approves the Ternary sign-in by itself and licenses the Community edition. Set
   `Gears:Licensing:DevEdition` to try another edition.
 - **Data:** the default database is SQLite at `src/Server/data/gears.db`. Change
-  `TernaryData:DataSources:Gears` for PgSql, MsSql, MySql, MongoDb or LiteDb. Delete `data/` to
+  `TernaryData:DataSources:Gears` for PgSql, MsSql, MySql, MongoDb or LiteDb, or set the first three in
+  `.env` ([above](#settings-env)). Delete `data/` to
   start over.
 - **Studio development:** for hot reload, run `npm run dev` in `src/Studio/` (port 5173, proxying
   `/api` and `/apps` to the server).

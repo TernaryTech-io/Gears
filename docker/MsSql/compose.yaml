@@ -1,0 +1,62 @@
+# Gears with its database on SQL Server.
+#
+#   docker compose --env-file .env -f docker/MsSql/docker-compose.yaml up -d
+#
+# Run it from the repository's folder, with .env made from .env.example. Search variants, and what
+# each setting does: docker/using-docker.md.
+
+name: gears
+services:
+  gears:
+    #image: ${GEARS_IMAGE:-jacobdahlke114/gears:beta}
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${GEARS_PORT:-8080}:8080"
+    environment:
+      TernaryData__DataSources__Gears__Provider: MsSql
+      # The container's certificate is self-signed, hence TrustServerCertificate; setting DB_ARGS replaces it.
+      TernaryData__DataSources__Gears__ConnectionString: Server=${GEARS_DB_HOST:-mssql};Database=${GEARS_DB_NAME:-gears};User Id=${GEARS_DB_USER:-sa};Password="${GEARS_DB_PASSWORD:-Change-me-1}";${DB_ARGS:-TrustServerCertificate=True}
+      # The address people use, https://{GEARS_HOST}: the redirect addresses registered at identity
+      # providers are made from it. Without GEARS_HOST, each request's own address is used.
+      Gears__PublicUrl: ${GEARS_HOST:+${GEARS_SCHEME:-https}://${GEARS_HOST}}
+      # Behind a reverse proxy: its address or network, so Gears sees each client's own address
+      # (see the README's Sign-in section). 172.16.0.0/12 covers Docker's default networks.
+      # Gears__TrustedProxies__0: 172.16.0.0/12
+      # Licensing: Dev (the local stub, until the Ternary platform is live) or Platform.
+      Gears__Licensing__Mode: ${GEARS_LICENSING_MODE:-Dev}
+      Gears__Licensing__DevEdition: ${GEARS_DEV_EDITION:-Enterprise}
+      # The stub's signing key, kept with Gears' data so its licenses still verify after a restart.
+      Gears__Licensing__DevKeyPath: /app/data/dev-license-key.pem
+    volumes:
+      # Data Protection keys, project repositories, environments and running apps: a folder on
+      # this machine when GEARS_DATA_PATH is set, otherwise the gears-data volume.
+      - ${GEARS_DATA_PATH:-gears-data}:/app/data
+    depends_on:
+      mssql:
+        condition: service_healthy
+
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      # Express is free in production (10 GB a database). Developer isn't licensed for production.
+      MSSQL_PID: ${MSSQL_PID:-Express}
+      # The sa user's password: 8 characters or more, of three kinds (upper, lower, digit, symbol),
+      # or SQL Server won't start.
+      MSSQL_SA_PASSWORD: ${GEARS_DB_PASSWORD:-Change-me-1}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${GEARS_DB_PUBLISH_PORT:-1433}:1433"
+    volumes:
+      - mssql-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+volumes:
+  gears-data:
+  mssql-data:

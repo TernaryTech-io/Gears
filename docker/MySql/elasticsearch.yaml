@@ -1,0 +1,11 @@
+# Gears on MySQL (docker-compose.yaml beside this file), with Elasticsearch.
+#
+#   docker compose --env-file .env -f docker/MySql/docker-compose-mysql-elasticsearch.yaml up -d
+#
+# In Gears, add an Elasticsearch credential with the address http://host.docker.internal:9200 and
+# no API key or user (docker/using-docker.md says why that address).
+
+name: gears
+include:
+  - path: docker/MySql/compose.yaml
+  - path: docker/search/elasticsearch.yaml

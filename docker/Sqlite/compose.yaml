@@ -1,0 +1,37 @@
+# Gears with its database on SQLite: a file, with no database server.
+#
+#   docker compose --env-file .env -f docker/Sqlite/docker-compose.yaml up -d
+#
+# Run it from the repository's folder, with .env made from .env.example. Search variants, and what
+# each setting does: docker/using-docker.md.
+
+name: gears
+services:
+  gears:
+    #image: ${GEARS_IMAGE:-jacobdahlke114/gears:beta}
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${GEARS_PORT:-8080}:8080"
+    environment:
+      TernaryData__DataSources__Gears__Provider: Sqlite
+      # GEARS_DB_HOST is the folder in the container, GEARS_DB_NAME the file without .db.
+      TernaryData__DataSources__Gears__ConnectionString: Data Source=${GEARS_DB_HOST:-/app/data}/${GEARS_DB_NAME:-gears}.db;${DB_ARGS:-}
+      # The address people use, https://{GEARS_HOST}: the redirect addresses registered at identity
+      # providers are made from it. Without GEARS_HOST, each request's own address is used.
+      Gears__PublicUrl: ${GEARS_HOST:+${GEARS_SCHEME:-https}://${GEARS_HOST}}
+      # Behind a reverse proxy: its address or network, so Gears sees each client's own address
+      # (see the README's Sign-in section). 172.16.0.0/12 covers Docker's default networks.
+      # Gears__TrustedProxies__0: 172.16.0.0/12
+      # Licensing: Dev (the local stub, until the Ternary platform is live) or Platform.
+      Gears__Licensing__Mode: ${GEARS_LICENSING_MODE:-Dev}
+      Gears__Licensing__DevEdition: ${GEARS_DEV_EDITION:-Enterprise}
+      # The stub's signing key, kept with Gears' data so its licenses still verify after a restart.
+      Gears__Licensing__DevKeyPath: /app/data/dev-license-key.pem
+    volumes:
+      # Data Protection keys, project repositories, environments and running apps: a folder on
+      # this machine when GEARS_DATA_PATH is set, otherwise the gears-data volume.
+      - ${GEARS_DATA_PATH:-gears-data}:/app/data
+
+volumes:
+  gears-data:

@@ -1,0 +1,11 @@
+# Gears on MySQL (docker-compose.yaml beside this file), with OpenSearch and its Dashboards.
+#
+#   docker compose --env-file .env -f docker/MySql/docker-compose-mysql-opensearch.yaml up -d
+#
+# In Gears, add an OpenSearch credential with the address http://host.docker.internal:9200 and no
+# user (docker/using-docker.md says why that address). Dashboards: http://localhost:5601.
+
+name: gears
+include:
+  - path: docker/MySql/compose.yaml
+  - path: docker/search/elasticsearch.yaml
