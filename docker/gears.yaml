@@ -1,0 +1,46 @@
+# Gears' own two services, which each docker/{provider}/compose.yaml extends: the server is given its
+# database there. Not run by itself; docker-compose.yaml is.
+#
+# The images are published by the Gears.Server and Gears.Studio repositories, each with versions of
+# its own. "docker compose up -d --build" makes them from src/Server and src/Studio instead.
+
+services:
+  server:
+    image: ghcr.io/ternarytech-io/gears.server:${GEARS_SERVER_VERSION:-latest}
+    build: ../src/Server
+    restart: unless-stopped
+    environment:
+      # The address people use, https://{GEARS_HOST}: the redirect addresses registered at identity
+      # providers are made from it. Without GEARS_HOST, each request's own address is used.
+      Gears__PublicUrl: ${GEARS_HOST:+${GEARS_SCHEME:-https}://${GEARS_HOST}}
+      # The Studio's nginx, whatever private address Docker gives it: it says who the client is.
+      # Nothing else reaches this service, whose port isn't published.
+      Gears__TrustedProxies__0: 10.0.0.0/8
+      Gears__TrustedProxies__1: 172.16.0.0/12
+      Gears__TrustedProxies__2: 192.168.0.0/16
+      # Licensing: Dev (the local stub, until the Ternary platform is live) or Platform.
+      Gears__Licensing__Mode: ${GEARS_LICENSING_MODE:-Dev}
+      Gears__Licensing__DevEdition: ${GEARS_DEV_EDITION:-Enterprise}
+      # The stub's signing key, kept with Gears' data so its licenses still verify after a restart.
+      Gears__Licensing__DevKeyPath: /app/data/dev-license-key.pem
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs -o /dev/null http://localhost:8080/api/setup"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  # What people open: the Studio's site. It passes the API's addresses on to the server.
+  studio:
+    image: ghcr.io/ternarytech-io/gears.studio:${GEARS_STUDIO_VERSION:-latest}
+    build: ../src/Studio
+    restart: unless-stopped
+    ports:
+      - "${GEARS_PORT:-8080}:8080"
+    environment:
+      GEARS_SERVER: server:8080
+      # A reverse proxy in front of Gears: its address or network, so Gears sees each client's own.
+      GEARS_TRUSTED_PROXY: ${GEARS_TRUSTED_PROXY:-127.0.0.1}
+    depends_on:
+      server:
+        condition: service_healthy

@@ -1,41 +1,21 @@
-# OpenSearch for trying Gears' search engine (Search plan, SR4) on this machine: one node, and
-# OpenSearch Dashboards to look at the indexes in the browser. Elasticsearch too, when asked for
-# (below).
+# Elasticsearch, for trying Gears' search: one node.
 #
-#   docker compose -f docker/docker-compose.yaml up -d
-#   curl http://localhost:9200            # OpenSearch answers with its version
-#   open http://localhost:5601            # Dashboards: Dev Tools, Index Management
+# In Gears, add an Elasticsearch credential to the environment's Vault with the address
+# http://host.docker.internal:9200 and no user, then use Automation's "Set up search" template with it
+# (docker/using-docker.md).
 #
-# For local testing only: the security plugin is off, so OpenSearch takes plain HTTP and no
-# sign-in. So both ports listen on this machine only (127.0.0.1). To open them to your network,
-# say to use Dashboards from another computer, set BIND_ADDRESS=0.0.0.0 — anyone who can reach
-# the port can then read and delete the indexes.
+# For a Gears run outside Docker, it can be started alone; the credential's address is then
+# http://localhost:9201:
 #
-# In Gears: add an OpenSearch credential to the environment's Vault with the address
-# http://localhost:9200 and no user (Gears takes plain HTTP only to this machine: localhost,
-# a loopback address or host.docker.internal), then use Automation's "Set up search" template
-# with that credential. The Search card on the Environment page shows the indexes and rebuilds.
+#   docker compose -p gears-search -f docker/search/elasticsearch.yaml up -d
 #
-#   docker compose -f docker/docker-compose.yaml down        # stop (the indexes are kept)
-#   docker compose -f docker/docker-compose.yaml down -v     # stop and delete the indexes
-#
-# OpenSearch and Elasticsearch need vm.max_map_count of at least 262144 on Linux hosts
-# (sudo sysctl -w vm.max_map_count=262144).
-#
-# Elasticsearch (Search plan, SR6) is in a profile of its own, so it starts only when asked for,
-# beside OpenSearch or alone, on port 9201 (security off, as for OpenSearch):
-#
-#   docker compose -f docker/docker-compose.yaml --profile elasticsearch up -d elasticsearch
-#   curl http://localhost:9201            # Elasticsearch answers with its version
-#
-# In Gears: an Elasticsearch credential with the address http://localhost:9201 and no API key or
-# user. ELASTICSEARCH_VERSION picks another 9.x.
+# For local testing only: security is off, so it takes plain HTTP and no sign-in. Its ports listen on
+# this machine only; with BIND_ADDRESS=0.0.0.0, anyone who can reach them can read and delete the
+# indexes. Linux hosts need vm.max_map_count of at least 262144 (sudo sysctl -w vm.max_map_count=262144).
 
-name: gears-search
 services:
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTICSEARCH_VERSION:-9.6.0}
-    profiles: [elasticsearch]
     restart: unless-stopped
     environment:
       discovery.type: single-node
@@ -55,6 +35,10 @@ services:
       - "${BIND_ADDRESS:-127.0.0.1}:${ELASTICSEARCH_PORT:-9201}:9200"
     volumes:
       - elasticsearch-data:/usr/share/elasticsearch/data
+    # What the server calls it: Gears takes plain HTTP to this name, not to http://elasticsearch:9200.
+    networks:
+      default:
+        aliases: [host.docker.internal]
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
       interval: 10s

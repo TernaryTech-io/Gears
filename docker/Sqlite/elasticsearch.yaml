@@ -1,11 +1,7 @@
-# Gears on SQLite (docker-compose.yaml beside this file), with Elasticsearch.
-#
-#   docker compose --env-file .env -f docker/Sqlite/docker-compose-sqlite-elasticsearch.yaml up -d
-#
-# In Gears, add an Elasticsearch credential with the address http://host.docker.internal:9200 and
-# no API key or user (docker/using-docker.md says why that address).
+# Gears on SQLite, with Elasticsearch: GEARS_DB_PROVIDER=Sqlite, GEARS_SEARCH_PROVIDER=elasticsearch.
 
-name: gears
 include:
   - path: docker/Sqlite/compose.yaml
+    project_directory: .
   - path: docker/search/elasticsearch.yaml
+    project_directory: .

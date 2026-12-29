@@ -1,11 +1,7 @@
-# Gears on SQL Server (docker-compose.yaml beside this file), with OpenSearch and its Dashboards.
-#
-#   docker compose --env-file .env -f docker/MsSql/docker-compose-mssql-opensearch.yaml up -d
-#
-# In Gears, add an OpenSearch credential with the address http://host.docker.internal:9200 and no
-# user (docker/using-docker.md says why that address). Dashboards: http://localhost:5601.
+# Gears on SQL Server, with OpenSearch and its Dashboards: GEARS_DB_PROVIDER=MsSql, GEARS_SEARCH_PROVIDER=opensearch.
 
-name: gears
 include:
   - path: docker/MsSql/compose.yaml
-  - path: docker/search/elasticsearch.yaml
+    project_directory: .
+  - path: docker/search/opensearch.yaml
+    project_directory: .

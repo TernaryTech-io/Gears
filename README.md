@@ -11,10 +11,10 @@ A self-hosted low-code builder for data-driven apps. What's left to build is in
 | Path | What |
 |---|---|
 | `src/Core` | The Gears database: records and a data source per provider. Also licensing (token verification, the platform client, the dev stub), setup, users, access tokens, projects and members. No ASP.NET or CLI dependencies. |
-| `src/Server` | ASP.NET Core host: the `/api` endpoints, cookie and access-token sign-in, the check-in loop. Serves the Studio from `wwwroot`. |
+| `src/Server` | ASP.NET Core host: the `/api` endpoints, cookie and access-token sign-in, the check-in loop. Serves the Studio from `wwwroot` when it's built there; in Docker the Studio is a service of its own. |
 | `src/Studio/` | Gears Studio (Vue 3, Vite, TypeScript, on Gears UI). Builds into the server's `wwwroot`. |
 | `web/gears.ui/` | Gears UI, the Studio's and generated applications' Vue components on Tabler: its own repository ([Gears.UI](https://github.com/TernaryTech-io/Gears.UI)), published to npm as `@ternarytech-io/gears-ui`. Not tracked here. |
-| `src/Cli` | The `gears` command-line tool. |
+| [Gears.Cli](https://github.com/TernaryTech-io/Gears.Cli) | The `gears` command-line tool: its own repository, published to nuget.org. Not tracked here. |
 | `src/Connectors/` | The connectors: S3, SFTP, SMB, WebDAV, OpenSearch and Elasticsearch ship with Gears; Box, Dropbox, Google Drive and Microsoft 365 are installed as packages. |
 | `src/Templates` | The templates generated projects and connectors are made from. |
 | `src/Framework` | Gears.Data (the data layer, its query engine and API, and a provider per database) and Gears.Code (the code generator). Formerly Ternary.Data and Ternary.Code. |
@@ -35,13 +35,28 @@ sets its own. Package versions are in `Directory.Packages.props`, the framework'
 Needs the .NET 10 SDK, git and Node 22 (20.19 at least, for Vite).
 
 ```
-./build/pack-local.ps1                         # the Gears packages generated projects restore (artifacts/packages)
 cd src/Studio && npm install && npm run build      # builds the Studio into the server's wwwroot
 cd ../Server && dotnet run                     # http://localhost:5180, Development environment
 ```
 
-Rerun `pack-local.ps1` after changing Gears or its framework. New projects pick up the version in
-the feed; existing ones keep theirs (`Directory.Packages.props` in their repository).
+Generated projects restore the released Gears packages.
+
+### Trying package changes that aren't released
+
+`build/pack-local.ps1` packs Gears.Framework, Gears.Core and the connectors from their repositories,
+cloned beside this one, into `artifacts/packages`, all as `0.1.0-local`. Then start the server with that
+feed:
+
+```
+.\build\pack-local.ps1
+$env:Gears__Workspaces__PackageFeed = "$PWD\artifacts\packages"
+$env:Gears__Workspaces__GearsDataVersion = '0.1.0-local'
+.\start-gears.ps1
+```
+
+New projects get these packages. An existing one keeps its versions (`Directory.Packages.props` in its
+repository) until **Update database**. After changing a package, run the script again. The server
+itself keeps the released Gears.Core and connectors that its own `Directory.Packages.props` names.
 
 ### With start-gears.ps1
 
@@ -93,12 +108,12 @@ The connection string is made from the parts. What differs with `start-gears.ps1
 ```
 cp .env.example .env          # then change GEARS_DB_PASSWORD
 docker compose up -d
-docker compose logs gears     # the first start prints the setup link
+docker compose logs server    # the first start prints the setup link
 ```
 
-Then open http://localhost:8080. `GEARS_DB_PROVIDER` picks the database. The compose files for each
-one, with OpenSearch or Elasticsearch too, are in `docker/`:
-[docker/using-docker.md](docker/using-docker.md).
+Then open http://localhost:8080. In `.env`, `GEARS_DB_PROVIDER` picks the database and
+`GEARS_SEARCH_PROVIDER` a search engine. The server and the Studio are two images, each published by
+its own repository on every merge to main. More: [docker/using-docker.md](docker/using-docker.md).
 
 ## Sign-in
 
@@ -114,7 +129,7 @@ one, with OpenSearch or Elasticsearch too, are in `docker/`:
 
     ```
     dotnet run --project src/Server -- reset-admin you@example.com
-    docker compose exec gears gears-entrypoint dotnet Gears.Server.dll reset-admin you@example.com
+    docker compose exec server gears-entrypoint dotnet Gears.Server.dll reset-admin you@example.com
     ```
 - **A second factor for passwords:** anyone with a password can add an authenticator app
   (TOTP) from Account, with ten recovery codes. Settings › Sign-in can require it of
@@ -188,7 +203,8 @@ one, with OpenSearch or Elasticsearch too, are in `docker/`:
     in Docker and with `start-gears.ps1`. When it's HTTPS, Gears treats every request as HTTPS,
     always marks the cookie Secure, and sends HSTS.
   - `Gears:TrustedProxies` (`Gears__TrustedProxies__0`, …) to the proxy's address or network
-    (`172.16.0.0/12` covers Docker's default networks). Without it, everyone seems to come from
+    (`172.16.0.0/12` covers Docker's default networks); in Docker, set `GEARS_TRUSTED_PROXY` in `.env`
+    instead. Without it, everyone seems to come from
     the proxy's address, so they share the sign-in rate limit, and the log shows the proxy.
 - **Sessions** are kept in the Gears database: the cookie holds only an id. Account › Sessions
   lists yours and ends them, and Users › Sign out everywhere ends someone else's. Disabling a
@@ -346,12 +362,17 @@ one, with OpenSearch or Elasticsearch too, are in `docker/`:
 
 ## The gears CLI
 
-Run it from source with `dotnet run --project src/Cli -- <command>`, or install it
-as a tool:
+It's in its own repository, [Gears.Cli](https://github.com/TernaryTech-io/Gears.Cli). Install the
+released tool:
 
 ```
-dotnet pack src/Cli -o artifacts/packages
-dotnet tool install -g Gears.Cli --add-source artifacts/packages --prerelease
+dotnet tool install -g Gears.Cli      # later: dotnet tool update -g Gears.Cli
+```
+
+Or run it from source, with that repository cloned beside this one:
+
+```
+dotnet run --project ../Gears.Cli -- <command>
 ```
 
 ```

@@ -1,33 +1,17 @@
 # Gears with its database on SQL Server.
 #
-#   docker compose --env-file .env -f docker/MsSql/docker-compose.yaml up -d
-#
-# Run it from the repository's folder, with .env made from .env.example. Search variants, and what
-# each setting does: docker/using-docker.md.
+# docker-compose.yaml, in the repository's folder, runs this when GEARS_DB_PROVIDER is MsSql. Paths here
+# start from that folder.
 
-name: gears
 services:
-  gears:
-    #image: ${GEARS_IMAGE:-jacobdahlke114/gears:beta}
-    build: .
-    restart: unless-stopped
-    ports:
-      - "${GEARS_PORT:-8080}:8080"
+  server:
+    extends:
+      file: docker/gears.yaml
+      service: server
     environment:
       TernaryData__DataSources__Gears__Provider: MsSql
       # The container's certificate is self-signed, hence TrustServerCertificate; setting DB_ARGS replaces it.
       TernaryData__DataSources__Gears__ConnectionString: Server=${GEARS_DB_HOST:-mssql};Database=${GEARS_DB_NAME:-gears};User Id=${GEARS_DB_USER:-sa};Password="${GEARS_DB_PASSWORD:-Change-me-1}";${DB_ARGS:-TrustServerCertificate=True}
-      # The address people use, https://{GEARS_HOST}: the redirect addresses registered at identity
-      # providers are made from it. Without GEARS_HOST, each request's own address is used.
-      Gears__PublicUrl: ${GEARS_HOST:+${GEARS_SCHEME:-https}://${GEARS_HOST}}
-      # Behind a reverse proxy: its address or network, so Gears sees each client's own address
-      # (see the README's Sign-in section). 172.16.0.0/12 covers Docker's default networks.
-      # Gears__TrustedProxies__0: 172.16.0.0/12
-      # Licensing: Dev (the local stub, until the Ternary platform is live) or Platform.
-      Gears__Licensing__Mode: ${GEARS_LICENSING_MODE:-Dev}
-      Gears__Licensing__DevEdition: ${GEARS_DEV_EDITION:-Enterprise}
-      # The stub's signing key, kept with Gears' data so its licenses still verify after a restart.
-      Gears__Licensing__DevKeyPath: /app/data/dev-license-key.pem
     volumes:
       # Data Protection keys, project repositories, environments and running apps: a folder on
       # this machine when GEARS_DATA_PATH is set, otherwise the gears-data volume.
@@ -35,6 +19,11 @@ services:
     depends_on:
       mssql:
         condition: service_healthy
+
+  studio:
+    extends:
+      file: docker/gears.yaml
+      service: studio
 
   mssql:
     image: mcr.microsoft.com/mssql/server:2022-latest

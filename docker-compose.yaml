@@ -1,15 +1,16 @@
-# Gears with its database on the provider GEARS_DB_PROVIDER names: PgSql (the default), MsSql, MySql
-# or Sqlite. It runs that provider's file, docker/{provider}/docker-compose.yaml.
+# Gears: the server, the Studio, a database, and a search engine if you want one.
 #
-#   cp .env.example .env      # then change the password
+#   cp .env.example .env         # then change the password
 #   docker compose up -d
-#   docker compose logs gears # the first start prints the setup link
+#   docker compose logs server   # the first start prints the setup link
 #
-# Then open http://localhost:8080 (GEARS_PORT). With OpenSearch or Elasticsearch, and everything
-# else: docker/using-docker.md.
+# Then open http://localhost:8080 (GEARS_PORT). In .env, GEARS_DB_PROVIDER picks the database (PgSql,
+# the default, MsSql, MySql or Sqlite) and GEARS_SEARCH_PROVIDER the search engine (opensearch or
+# elasticsearch; none unless set): this runs docker/{database}/{search engine, or compose}.yaml.
+# Everything else: docker/using-docker.md.
 
+name: gears
 include:
   - path: docker/${GEARS_DB_PROVIDER:-PgSql}/${GEARS_SEARCH_PROVIDER:-compose}.yaml
-    # .env, and a relative GEARS_DATA_PATH, are this folder's.
+    # Paths, .env and a relative GEARS_DATA_PATH start from this folder.
     project_directory: .
-    env_file: .env
