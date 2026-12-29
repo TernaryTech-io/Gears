@@ -1,0 +1,7 @@
+# Gears on PostgreSQL, with OpenSearch and its Dashboards: GEARS_DB_PROVIDER=PgSql, GEARS_SEARCH_PROVIDER=opensearch.
+
+include:
+  - path: docker/PgSql/compose.yaml
+    project_directory: .
+  - path: docker/search/opensearch.yaml
+    project_directory: .

@@ -11,10 +11,10 @@ A self-hosted low-code builder for data-driven apps. What's left to build is in
 | Path | What |
 |---|---|
 | `src/Core` | The Gears database: records and a data source per provider. Also licensing (token verification, the platform client, the dev stub), setup, users, access tokens, projects and members. No ASP.NET or CLI dependencies. |
-| `src/Server` | ASP.NET Core host: the `/api` endpoints, cookie and access-token sign-in, the check-in loop. Serves the Studio from `wwwroot`. |
+| `src/Server` | ASP.NET Core host: the `/api` endpoints, cookie and access-token sign-in, the check-in loop. Serves the Studio from `wwwroot` when it's built there; in Docker the Studio is a service of its own. |
 | `src/Studio/` | Gears Studio (Vue 3, Vite, TypeScript, on Gears UI). Builds into the server's `wwwroot`. |
 | `web/gears.ui/` | Gears UI, the Studio's and generated applications' Vue components on Tabler: its own repository ([Gears.UI](https://github.com/TernaryTech-io/Gears.UI)), published to npm as `@ternarytech-io/gears-ui`. Not tracked here. |
-| `src/Cli` | The `gears` command-line tool. |
+| [Gears.Cli](https://github.com/TernaryTech-io/Gears.Cli) | The `gears` command-line tool: its own repository, published to nuget.org. Not tracked here. |
 | `src/Connectors/` | The connectors: S3, SFTP, SMB, WebDAV, OpenSearch and Elasticsearch ship with Gears; Box, Dropbox, Google Drive and Microsoft 365 are installed as packages. |
 | `src/Templates` | The templates generated projects and connectors are made from. |
 | `src/Framework` | Gears.Data (the data layer, its query engine and API, and a provider per database) and Gears.Code (the code generator). Formerly Ternary.Data and Ternary.Code. |
@@ -35,13 +35,85 @@ sets its own. Package versions are in `Directory.Packages.props`, the framework'
 Needs the .NET 10 SDK, git and Node 22 (20.19 at least, for Vite).
 
 ```
-./build/pack-local.ps1                         # the Gears packages generated projects restore (artifacts/packages)
 cd src/Studio && npm install && npm run build      # builds the Studio into the server's wwwroot
 cd ../Server && dotnet run                     # http://localhost:5180, Development environment
 ```
 
-Rerun `pack-local.ps1` after changing Gears or its framework. New projects pick up the version in
-the feed; existing ones keep theirs (`Directory.Packages.props` in their repository).
+Generated projects restore the released Gears packages.
+
+### Trying package changes that aren't released
+
+`build/pack-local.ps1` packs Gears.Framework, Gears.Core and the connectors from their repositories,
+cloned beside this one, into `artifacts/packages`, all as `0.1.0-local`. Then start the server with that
+feed:
+
+```
+.\build\pack-local.ps1
+$env:Gears__Workspaces__PackageFeed = "$PWD\artifacts\packages"
+$env:Gears__Workspaces__GearsDataVersion = '0.1.0-local'
+.\start-gears.ps1
+```
+
+New projects get these packages. An existing one keeps its versions (`Directory.Packages.props` in its
+repository) until **Update database**. After changing a package, run the script again. The server
+itself keeps the released Gears.Core and connectors that its own `Directory.Packages.props` names.
+
+### With start-gears.ps1
+
+On Windows, `start-gears.ps1` starts the server (port 5180) and the Studio's dev server (port 5173),
+each in its own window, and opens the browser. Close a window to stop its server.
+
+```
+.\start-gears.ps1                      # -NoBrowser: don't open the browser
+.\start-gears.ps1 -EnvFile other.env   # settings from another file than .env
+```
+
+It gives the server the settings in `.env`, when there is one. Without one, the server uses SQLite in
+`src/Server/data`.
+
+### Settings: .env
+
+One `.env` controls Gears in Docker and through `start-gears.ps1`. `dotnet run` by itself doesn't
+read it.
+
+```
+cp .env.example .env
+```
+
+| Setting | What |
+|---|---|
+| `GEARS_HOST` | The host name people use, `gears.domain.com`. It sets `Gears:PublicUrl` to `https://gears.domain.com`, which the redirect addresses for identity providers are made from (Settings › Sign-in shows them). `GEARS_SCHEME=http` for one without TLS. |
+| `GEARS_DB_PROVIDER` | `PgSql`, `MsSql`, `MySql` or `Sqlite`. |
+| `GEARS_DB_NAME` | The database's name (`gears`). For Sqlite, its file's, without `.db`. |
+| `GEARS_DB_HOST` | The database server; for Sqlite, the folder its file is in. |
+| `GEARS_DB_USER`, `GEARS_DB_PASSWORD` | Its user (`gears`, or `sa` for MsSql) and password. Not for Sqlite. |
+| `DB_ARGS` | More for the connection string, separated by `;`: `Port=5433;Timeout=30`. |
+| `GEARS_LICENSING_MODE`, `GEARS_DEV_EDITION` | `Dev` or `Platform`, and the edition `Dev` licenses. |
+| `GEARS_DATA_PATH` | The folder for Gears' files. |
+
+The connection string is made from the parts. What differs with `start-gears.ps1`:
+
+- `GEARS_DB_HOST`, when unset, is this machine (for Sqlite, `GEARS_DATA_PATH` or `src/Server/data`), and
+  in Docker the compose file's own database. Leave it unset to use one `.env` for both.
+- For MsSql, this machine is `127.0.0.1`: with `localhost`, SQL Server's client times out on a
+  container. Use `GEARS_DB_HOST=localhost` for a SQL Server installed here that doesn't have TCP on.
+- The database server must be running already. `docker compose up -d postgres` starts only the compose
+  file's (`mssql` or `mysql` for the others). On a port other than its usual one, add
+  `DB_ARGS=Port=…`, or for MsSql `GEARS_DB_HOST=127.0.0.1,…`.
+- `GEARS_PORT` and the other Docker settings don't count: the server is always on 5180.
+- A variable set in the shell wins over `.env`, as in Docker Compose.
+
+## Run it in Docker
+
+```
+cp .env.example .env          # then change GEARS_DB_PASSWORD
+docker compose up -d
+docker compose logs server    # the first start prints the setup link
+```
+
+Then open http://localhost:8080. In `.env`, `GEARS_DB_PROVIDER` picks the database and
+`GEARS_SEARCH_PROVIDER` a search engine. The server and the Studio are two images, each published by
+its own repository on every merge to main. More: [docker/using-docker.md](docker/using-docker.md).
 
 ## Sign-in
 
@@ -57,7 +129,7 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
 
     ```
     dotnet run --project src/Server -- reset-admin you@example.com
-    docker compose exec gears gears-entrypoint dotnet Gears.Server.dll reset-admin you@example.com
+    docker compose exec server gears-entrypoint dotnet Gears.Server.dll reset-admin you@example.com
     ```
 - **A second factor for passwords:** anyone with a password can add an authenticator app
   (TOTP) from Account, with ten recovery codes. Settings › Sign-in can require it of
@@ -127,10 +199,12 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   - A provider must be HTTPS. To try one at an `http://` address on your own machine, set
     `Gears:SignIn:AllowHttpIdentityProviders` (it's always allowed in Development).
 - **Behind a reverse proxy,** set:
-  - `Gears:PublicUrl` (`Gears__PublicUrl`) to the address people use. When it's HTTPS, Gears
-    treats every request as HTTPS, always marks the cookie Secure, and sends HSTS.
+  - `Gears:PublicUrl` (`Gears__PublicUrl`) to the address people use; `GEARS_HOST` in `.env` sets it
+    in Docker and with `start-gears.ps1`. When it's HTTPS, Gears treats every request as HTTPS,
+    always marks the cookie Secure, and sends HSTS.
   - `Gears:TrustedProxies` (`Gears__TrustedProxies__0`, …) to the proxy's address or network
-    (`172.16.0.0/12` covers Docker's default networks). Without it, everyone seems to come from
+    (`172.16.0.0/12` covers Docker's default networks); in Docker, set `GEARS_TRUSTED_PROXY` in `.env`
+    instead. Without it, everyone seems to come from
     the proxy's address, so they share the sign-in rate limit, and the log shows the proxy.
 - **Sessions** are kept in the Gears database: the cookie holds only an id. Account › Sessions
   lists yours and ends them, and Users › Sign out everywhere ends someone else's. Disabling a
@@ -261,7 +335,8 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   approves the Ternary sign-in by itself and licenses the Community edition. Set
   `Gears:Licensing:DevEdition` to try another edition.
 - **Data:** the default database is SQLite at `src/Server/data/gears.db`. Change
-  `TernaryData:DataSources:Gears` for PgSql, MsSql, MySql, MongoDb or LiteDb. Delete `data/` to
+  `TernaryData:DataSources:Gears` for PgSql, MsSql, MySql, MongoDb or LiteDb, or set the first three in
+  `.env` ([above](#settings-env)). Delete `data/` to
   start over.
 - **Studio development:** for hot reload, run `npm run dev` in `src/Studio/` (port 5173, proxying
   `/api` and `/apps` to the server).
@@ -287,12 +362,17 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
 
 ## The gears CLI
 
-Run it from source with `dotnet run --project src/Cli -- <command>`, or install it
-as a tool:
+It's in its own repository, [Gears.Cli](https://github.com/TernaryTech-io/Gears.Cli). Install the
+released tool:
 
 ```
-dotnet pack src/Cli -o artifacts/packages
-dotnet tool install -g Gears.Cli --add-source artifacts/packages --prerelease
+dotnet tool install -g Gears.Cli      # later: dotnet tool update -g Gears.Cli
+```
+
+Or run it from source, with that repository cloned beside this one:
+
+```
+dotnet run --project ../Gears.Cli -- <command>
 ```
 
 ```

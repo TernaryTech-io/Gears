@@ -1,0 +1,7 @@
+# Gears on PostgreSQL, with Elasticsearch: GEARS_DB_PROVIDER=PgSql, GEARS_SEARCH_PROVIDER=elasticsearch.
+
+include:
+  - path: docker/PgSql/compose.yaml
+    project_directory: .
+  - path: docker/search/elasticsearch.yaml
+    project_directory: .

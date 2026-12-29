@@ -1,0 +1,26 @@
+# Gears with its database on SQLite: a file, with no database server.
+#
+# docker-compose.yaml, in the repository's folder, runs this when GEARS_DB_PROVIDER is Sqlite. Paths here
+# start from that folder.
+
+services:
+  server:
+    extends:
+      file: docker/gears.yaml
+      service: server
+    environment:
+      TernaryData__DataSources__Gears__Provider: Sqlite
+      # GEARS_DB_HOST is the folder in the container, GEARS_DB_NAME the file without .db.
+      TernaryData__DataSources__Gears__ConnectionString: Data Source=${GEARS_DB_HOST:-/app/data}/${GEARS_DB_NAME:-gears}.db;${DB_ARGS:-}
+    volumes:
+      # Data Protection keys, project repositories, environments and running apps: a folder on
+      # this machine when GEARS_DATA_PATH is set, otherwise the gears-data volume.
+      - ${GEARS_DATA_PATH:-gears-data}:/app/data
+
+  studio:
+    extends:
+      file: docker/gears.yaml
+      service: studio
+
+volumes:
+  gears-data:

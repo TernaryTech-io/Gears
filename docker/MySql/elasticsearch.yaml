@@ -1,0 +1,7 @@
+# Gears on MySQL, with Elasticsearch: GEARS_DB_PROVIDER=MySql, GEARS_SEARCH_PROVIDER=elasticsearch.
+
+include:
+  - path: docker/MySql/compose.yaml
+    project_directory: .
+  - path: docker/search/elasticsearch.yaml
+    project_directory: .

@@ -1,0 +1,7 @@
+# Gears on SQL Server, with OpenSearch and its Dashboards: GEARS_DB_PROVIDER=MsSql, GEARS_SEARCH_PROVIDER=opensearch.
+
+include:
+  - path: docker/MsSql/compose.yaml
+    project_directory: .
+  - path: docker/search/opensearch.yaml
+    project_directory: .

@@ -1,0 +1,60 @@
+# OpenSearch, for trying Gears' search: one node, and OpenSearch Dashboards (http://localhost:5601).
+#
+# In Gears, add an OpenSearch credential to the environment's Vault with the address
+# http://host.docker.internal:9200 and no user, then use Automation's "Set up search" template with it
+# (docker/using-docker.md).
+#
+# For a Gears run outside Docker, it can be started alone; the credential's address is then
+# http://localhost:9200:
+#
+#   docker compose -p gears-search -f docker/search/opensearch.yaml up -d
+#
+# For local testing only: security is off, so it takes plain HTTP and no sign-in. Its ports listen on
+# this machine only; with BIND_ADDRESS=0.0.0.0, anyone who can reach them can read and delete the
+# indexes. Linux hosts need vm.max_map_count of at least 262144 (sudo sysctl -w vm.max_map_count=262144).
+
+services:
+  opensearch:
+    image: opensearchproject/opensearch:${OPENSEARCH_VERSION:-3.10.0}
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      # Local testing: no TLS, no users. Never like this anywhere else.
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: ${OPENSEARCH_JAVA_OPTS:--Xms512m -Xmx512m}
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${OPENSEARCH_PORT:-9200}:9200"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    # What the server calls it: Gears takes plain HTTP to this name, not to http://opensearch:9200.
+    networks:
+      default:
+        aliases: [host.docker.internal]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  dashboards:
+    image: opensearchproject/opensearch-dashboards:${OPENSEARCH_VERSION:-3.10.0}
+    restart: unless-stopped
+    environment:
+      OPENSEARCH_HOSTS: '["http://opensearch:9200"]'
+      DISABLE_SECURITY_DASHBOARDS_PLUGIN: "true"
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${DASHBOARDS_PORT:-5601}:5601"
+    depends_on:
+      opensearch:
+        condition: service_healthy
+
+volumes:
+  opensearch-data:

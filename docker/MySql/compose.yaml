@@ -1,0 +1,51 @@
+# Gears with its database on MySQL.
+#
+# docker-compose.yaml, in the repository's folder, runs this when GEARS_DB_PROVIDER is MySql. Paths here
+# start from that folder.
+
+services:
+  server:
+    extends:
+      file: docker/gears.yaml
+      service: server
+    environment:
+      TernaryData__DataSources__Gears__Provider: MySql
+      TernaryData__DataSources__Gears__ConnectionString: Server=${GEARS_DB_HOST:-mysql};Database=${GEARS_DB_NAME:-gears};User Id=${GEARS_DB_USER:-gears};Password="${GEARS_DB_PASSWORD:-change-me}";${DB_ARGS:-}
+    volumes:
+      # Data Protection keys, project repositories, environments and running apps: a folder on
+      # this machine when GEARS_DATA_PATH is set, otherwise the gears-data volume.
+      - ${GEARS_DATA_PATH:-gears-data}:/app/data
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  studio:
+    extends:
+      file: docker/gears.yaml
+      service: studio
+
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${GEARS_DB_NAME:-gears}
+      # Not root: the image makes this user, with every right on the database.
+      MYSQL_USER: ${GEARS_DB_USER:-gears}
+      MYSQL_PASSWORD: ${GEARS_DB_PASSWORD:-change-me}
+      # Root's is random, and printed once in the container's first log.
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${GEARS_DB_PUBLISH_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      # Over TCP: the server the image runs while it sets itself up listens on a socket only.
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u \"$$MYSQL_USER\" -e 'SELECT 1' \"$$MYSQL_DATABASE\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+volumes:
+  gears-data:
+  mysql-data:

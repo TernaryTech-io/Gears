@@ -1,55 +1,16 @@
-# Gears with its database on PostgreSQL.
+# Gears: the server, the Studio, a database, and a search engine if you want one.
 #
-#   cp .env.example .env      # then change the passwords
-#   docker compose up -d --build
-#   docker compose logs gears # the first start prints the setup link
+#   cp .env.example .env         # then change the password
+#   docker compose up -d
+#   docker compose logs server   # the first start prints the setup link
 #
-# Then open http://localhost:8080 (GEARS_PORT).
+# Then open http://localhost:8080 (GEARS_PORT). In .env, GEARS_DB_PROVIDER picks the database (PgSql,
+# the default, MsSql, MySql or Sqlite) and GEARS_SEARCH_PROVIDER the search engine (opensearch or
+# elasticsearch; none unless set): this runs docker/{database}/{search engine, or compose}.yaml.
+# Everything else: docker/using-docker.md.
 
-services:
-  gears:
-    # build: .
-    image: jacobdahlke114/gears:beta
-    restart: unless-stopped
-    ports:
-      - "${GEARS_PORT:-8080}:8080"
-    environment:
-      TernaryData__DataSources__Gears__Provider: ${GEARS_DB_PROVIDER:-PgSql}
-      TernaryData__DataSources__Gears__ConnectionString: ${GEARS_DB_CONNECTION_STRING:-Host=postgres;Port=5432;Database=gears;Username=gears;Password=change-me}
-      # Licensing: Dev (the local stub, until the Ternary platform is live) or Platform.
-      Gears__Licensing__Mode: ${GEARS_LICENSING_MODE:-Dev}
-      Gears__Licensing__DevEdition: ${GEARS_DEV_EDITION:-Enterprise}
-      # The stub's signing key, kept with Gears' data so its licenses still verify after a restart.
-      Gears__Licensing__DevKeyPath: /app/data/dev-license-key.pem
-      # Behind a reverse proxy that ends TLS: the address people use, and the proxy's network,
-      # so Gears sees HTTPS and each client's own address (see the README's Sign-in section).
-      # Gears__PublicUrl: https://gears.example.com
-      # Gears__TrustedProxies__0: 172.16.0.0/12
-    volumes:
-      # Data Protection keys, project repositories, environments and running apps: a folder on
-      # this machine when GEARS_DATA_PATH is set, otherwise the gears-data volume.
-      - ${GEARS_DATA_PATH:-gears-data}:/app/data
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-  postgres:
-    image: postgres:17
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-gears}
-      POSTGRES_USER: ${POSTGRES_USER:-gears}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-volumes:
-  gears-data:
-  postgres-data:
+name: gears
+include:
+  - path: docker/${GEARS_DB_PROVIDER:-PgSql}/${GEARS_SEARCH_PROVIDER:-compose}.yaml
+    # Paths, .env and a relative GEARS_DATA_PATH start from this folder.
+    project_directory: .

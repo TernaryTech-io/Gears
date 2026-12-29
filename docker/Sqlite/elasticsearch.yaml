@@ -1,0 +1,7 @@
+# Gears on SQLite, with Elasticsearch: GEARS_DB_PROVIDER=Sqlite, GEARS_SEARCH_PROVIDER=elasticsearch.
+
+include:
+  - path: docker/Sqlite/compose.yaml
+    project_directory: .
+  - path: docker/search/elasticsearch.yaml
+    project_directory: .

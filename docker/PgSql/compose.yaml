@@ -1,0 +1,46 @@
+# Gears with its database on PostgreSQL.
+#
+# docker-compose.yaml, in the repository's folder, runs this when GEARS_DB_PROVIDER is PgSql. Paths here
+# start from that folder.
+
+services:
+  server:
+    extends:
+      file: docker/gears.yaml
+      service: server
+    environment:
+      TernaryData__DataSources__Gears__Provider: PgSql
+      TernaryData__DataSources__Gears__ConnectionString: Host=${GEARS_DB_HOST:-postgres};Database=${GEARS_DB_NAME:-gears};Username=${GEARS_DB_USER:-gears};Password="${GEARS_DB_PASSWORD:-change-me}";${DB_ARGS:-}
+    volumes:
+      # Data Protection keys, project repositories, environments and running apps: a folder on
+      # this machine when GEARS_DATA_PATH is set, otherwise the gears-data volume.
+      - ${GEARS_DATA_PATH:-gears-data}:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  studio:
+    extends:
+      file: docker/gears.yaml
+      service: studio
+
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${GEARS_DB_NAME:-gears}
+      POSTGRES_USER: ${GEARS_DB_USER:-gears}
+      POSTGRES_PASSWORD: ${GEARS_DB_PASSWORD:-change-me}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${GEARS_DB_PUBLISH_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  gears-data:
+  postgres-data:

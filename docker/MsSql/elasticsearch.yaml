@@ -1,0 +1,7 @@
+# Gears on SQL Server, with Elasticsearch: GEARS_DB_PROVIDER=MsSql, GEARS_SEARCH_PROVIDER=elasticsearch.
+
+include:
+  - path: docker/MsSql/compose.yaml
+    project_directory: .
+  - path: docker/search/elasticsearch.yaml
+    project_directory: .
