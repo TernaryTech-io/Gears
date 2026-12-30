@@ -106,8 +106,8 @@
       VersionPrefix in Directory.Build.props. It's also the one Gears writes into the projects it
       generates (stamped into Gears.Core, see its csproj).
     -->
-    <GearsFrameworkVersion>0.3.3</GearsFrameworkVersion>
-    <GearsCoreVersion>0.2.5</GearsCoreVersion>
+    <GearsFrameworkVersion>0.3.4</GearsFrameworkVersion>
+    <GearsCoreVersion>0.2.6</GearsCoreVersion>
   </PropertyGroup>
   <ItemGroup Label="Ternary: the CLI's command library, its own repository and version (nuget.org)">
     <PackageVersion Include="Ternary.Cmd" Version="10.0.6" />
@@ -123,9 +123,9 @@
     <PackageVersion Include="Gears.Data.Snowflake" Version="$(GearsFrameworkVersion)" />
     <PackageVersion Include="Gears.Data.Spreadsheet" Version="$(GearsFrameworkVersion)" />
     <PackageVersion Include="Gears.Data.Sqlite" Version="$(GearsFrameworkVersion)" />
-    <PackageVersion Include="Gears.Connectors.S3" Version="0.1.4" />
-    <PackageVersion Include="Gears.Connectors.Sftp" Version="0.1.4" />
-    <PackageVersion Include="Gears.Connectors.Smb" Version="0.1.4" />  
-    <PackageVersion Include="Gears.Connectors.WebDav" Version="0.1.4" />  
+    <PackageVersion Include="Gears.Connectors.S3" Version="0.1.5" />
+    <PackageVersion Include="Gears.Connectors.Sftp" Version="0.1.5" />
+    <PackageVersion Include="Gears.Connectors.Smb" Version="0.1.5" />  
+    <PackageVersion Include="Gears.Connectors.WebDav" Version="0.1.5" />  
   </ItemGroup>
 </Project>

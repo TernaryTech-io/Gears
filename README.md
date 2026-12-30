@@ -15,7 +15,7 @@ A self-hosted low-code builder for data-driven apps. What's left to build is in
 | `src/Studio/` | Gears Studio (Vue 3, Vite, TypeScript, on Gears UI). Builds into the server's `wwwroot`. |
 | `web/gears.ui/` | Gears UI, the Studio's and generated applications' Vue components on Tabler: its own repository ([Gears.UI](https://github.com/TernaryTech-io/Gears.UI)), published to npm as `@ternarytech-io/gears-ui`. Not tracked here. |
 | [Gears.Cli](https://github.com/TernaryTech-io/Gears.Cli) | The `gears` command-line tool: its own repository, published to nuget.org. Not tracked here. |
-| `src/Connectors/` | The connectors: S3, SFTP, SMB, WebDAV, OpenSearch and Elasticsearch ship with Gears; Box, Dropbox, Google Drive and Microsoft 365 are installed as packages. |
+| `src/Connectors/` | The connectors: S3, SFTP, SMB, WebDAV, OpenSearch and Elasticsearch ship with Gears; Box, Dropbox, Google Drive, Microsoft 365 and Supabase are installed as packages. |
 | `src/Templates` | The templates generated projects and connectors are made from. |
 | `src/Framework` | Gears.Data (the data layer, its query engine and API, and a provider per database) and Gears.Code (the code generator). Formerly Ternary.Data and Ternary.Code. |
 | `src/Server/tests` | xunit.v3: the server's tests, in its own repository like the rest of it. |
