@@ -8,7 +8,7 @@
 
   The repositories are expected beside this one, as cloned: Gears.Framework, Gears.Core, and
   Gears.Connectors with one folder per connector. build/package-feed.txt lists the packages, in the
-  order they're built. All of them get one version, VersionPrefix in Directory.Build.props with
+  order they're built. All of them get one version, VersionPrefix in src/Server/Directory.Build.props with
   -local (0.1.0-local), which no release has, and each is built against the others at that version.
   Then build/check-feed.cs checks that every listed package, and every Gears.* dependency of one, is
   in the feed. (This machine's NuGet cache can hide a gap.)
@@ -34,8 +34,8 @@ $Source = (Resolve-Path $Source).Path
 New-Item -ItemType Directory -Force $Output | Out-Null
 $Output = (Resolve-Path $Output).Path
 
-$prefix = ([xml](Get-Content -Raw (Join-Path $PSScriptRoot '..\Directory.Build.props'))).SelectSingleNode('//VersionPrefix').InnerText
-if (-not $prefix) { throw 'Directory.Build.props has no VersionPrefix.' }
+$prefix = ([xml](Get-Content -Raw (Join-Path $PSScriptRoot '..\src\Server\Directory.Build.props'))).SelectSingleNode('//VersionPrefix').InnerText
+if (-not $prefix) { throw 'src\Server\Directory.Build.props has no VersionPrefix.' }
 $version = "$prefix-local"
 
 $list = Join-Path $PSScriptRoot 'package-feed.txt'
