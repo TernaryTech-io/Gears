@@ -1,38 +1,50 @@
 # Gears
 
-A self-hosted low-code builder for data-driven apps. What's left to build is in
-[resources/Gears-Roadmap.md](resources/Gears-Roadmap.md), and what's built is in
-[resources/CHANGELOG.md](resources/CHANGELOG.md); the earlier plans are in
-[resources/archive/](resources/archive/). Licensing comes from the Ternary platform
-([resources/archive/Ternary-Platform-Plan.md](resources/archive/Ternary-Platform-Plan.md)).
+A self-hosted low-code builder for data-driven apps. This repository runs Gears: it brings the server
+and the Studio together as submodules, with the Docker Compose files, the settings and the scripts.
+
+- [Gears-Roadmap.md](Gears-Roadmap.md): what's left to build.
+- [CHANGELOG.md](CHANGELOG.md): what's built.
+- [docker/using-docker.md](docker/using-docker.md): running Gears in Docker, in full.
+- [resources/glossary.md](resources/glossary.md): the terms.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `src/Core` | The Gears database: records and a data source per provider. Also licensing (token verification, the platform client, the dev stub), setup, users, access tokens, projects and members. No ASP.NET or CLI dependencies. |
-| `src/Server` | ASP.NET Core host: the `/api` endpoints, cookie and access-token sign-in, the check-in loop. Serves the Studio from `wwwroot` when it's built there; in Docker the Studio is a service of its own. |
-| `src/Studio/` | Gears Studio (Vue 3, Vite, TypeScript, on Gears UI). Builds into the server's `wwwroot`. |
-| `web/gears.ui/` | Gears UI, the Studio's and generated applications' Vue components on Tabler: its own repository ([Gears.UI](https://github.com/TernaryTech-io/Gears.UI)), published to npm as `@ternarytech-io/gears-ui`. Not tracked here. |
-| [Gears.Cli](https://github.com/TernaryTech-io/Gears.Cli) | The `gears` command-line tool: its own repository, published to nuget.org. Not tracked here. |
-| `src/Connectors/` | The connectors: S3, SFTP, SMB, WebDAV, OpenSearch and Elasticsearch ship with Gears; Box, Dropbox, Google Drive, Microsoft 365 and Supabase are installed as packages. |
-| `src/Templates` | The templates generated projects and connectors are made from. |
-| `src/Framework` | Gears.Data (the data layer, its query engine and API, and a provider per database) and Gears.Code (the code generator). Formerly Ternary.Data and Ternary.Code. |
-| `src/Server/tests` | xunit.v3: the server's tests, in its own repository like the rest of it. |
+| `src/Server/` | Submodule, [Gears.Server](https://github.com/TernaryTech-io/Gears.Server). The ASP.NET Core host: the `/api` endpoints, cookie and access-token sign-in, the check-in loop. Its tests are in `src/Server/tests`. Serves the Studio from `wwwroot` when it's built there; in Docker the Studio is a service of its own. |
+| `src/Studio/` | Submodule, [Gears.Studio](https://github.com/TernaryTech-io/Gears.Studio). Gears Studio (Vue 3, Vite, TypeScript, on Gears UI). Builds into the server's `wwwroot`. |
+| `docker-compose.yaml`, `docker/` | Gears in Docker: a folder per database (`PgSql`, `MsSql`, `MySql`, `Sqlite`), the search engines in `docker/search/`, and the server and Studio services they share in `docker/gears.yaml`. |
+| `.env.example` | The settings for Docker and `start-gears.ps1`. Copy it to `.env`. |
+| `start-gears.ps1` | Starts the server and the Studio's dev server on Windows. |
+| `build/` | `pack-local.ps1`, which packs unreleased Gears packages into a local feed. |
 
-Everything under `src/` is a git submodule, each its own repository (`.gitmodules`); the framework
-has submodules of its own. Get them all with `git clone --recurse-submodules`, or in a clone:
+`src/` holds only those two. Each is a git submodule with its own repository, versions and Docker image.
+Get them with `git clone --recurse-submodules`, or in a clone:
 
 ```
-git submodule update --init --recursive
+git submodule update --init
 ```
 
-**Versions:** every project has one version, `VersionPrefix` in `Directory.Build.props`; no project
-sets its own. Package versions are in `Directory.Packages.props`, the framework's included.
+The rest of Gears was in `src/` too, and is now in repositories of its own. The server and the Studio
+use the released packages, so none of these are needed to run Gears:
+
+| Repository | What | Was |
+|---|---|---|
+| [Gears.Core](https://github.com/TernaryTech-io/Gears.Core) | What Gears does, without ASP.NET or the CLI: the Gears database (records, and a data source per provider), licensing, setup, users, access tokens, projects and members, and pipelines. | `src/Core` |
+| [Gears.Framework](https://github.com/TernaryTech-io/Gears.Framework) | Gears.Data (the data layer, its query engine and API, and a provider per database) and Gears.Code (the code generator). | `src/Framework` |
+| `Gears.Connectors.*` | The connectors, a repository each. S3, SFTP, SMB, WebDAV, OpenSearch and Elasticsearch ship with the server; Box, Dropbox, Google Drive, Microsoft 365 and Supabase are installed as packages. | `src/Connectors` |
+| [Gears.Templates](https://github.com/TernaryTech-io/Gears.Templates) | The templates generated projects and connectors are made from. | `src/Templates` |
+| [Gears.UI](https://github.com/TernaryTech-io/Gears.UI) | The Studio's and generated applications' Vue components, on npm as `@ternarytech-io/gears-ui`. | `web/gears.ui` |
+| [Gears.Cli](https://github.com/TernaryTech-io/Gears.Cli) | The `gears` command-line tool, on nuget.org. | |
+
+**Versions:** each repository has its own; there's no `Directory.Build.props` or
+`Directory.Packages.props` here any more. The Gears packages the server uses are named in
+`src/Server/Directory.Packages.props`, and the Gears UI the Studio uses in `src/Studio/package.json`.
 
 ## Run it locally
 
-Needs the .NET 10 SDK, git and Node 22 (20.19 at least, for Vite).
+Needs the .NET 10 SDK, git, Node 22 (20.19 at least, for Vite) and the submodules ([above](#layout)).
 
 ```
 cd src/Studio && npm install && npm run build      # builds the Studio into the server's wwwroot
@@ -77,19 +89,38 @@ One `.env` controls Gears in Docker and through `start-gears.ps1`. `dotnet run` 
 read it.
 
 ```
-cp .env.example .env
+cp .env.example .env          # then change GEARS_DB_PASSWORD
 ```
+
+A setting left out takes its default. Put a value with a `$`, a `#` or spaces in single quotes.
 
 | Setting | What |
 |---|---|
-| `GEARS_HOST` | The host name people use, `gears.domain.com`. It sets `Gears:PublicUrl` to `https://gears.domain.com`, which the redirect addresses for identity providers are made from (Settings › Sign-in shows them). `GEARS_SCHEME=http` for one without TLS. |
-| `GEARS_DB_PROVIDER` | `PgSql`, `MsSql`, `MySql` or `Sqlite`. |
+| `GEARS_HOST` | The host name people use, `gears.domain.com`. It sets `Gears:PublicUrl` to `https://gears.domain.com`, which the redirect addresses for identity providers are made from (Settings › Sign-in shows them). Unset, Gears uses each request's own address. |
+| `GEARS_SCHEME` | `https` (the default), or `http` when nothing in front of Gears ends TLS. |
+| `GEARS_DB_PROVIDER` | `PgSql`, `MsSql`, `MySql` or `Sqlite`, spelled so. In Docker it also picks the database container. |
 | `GEARS_DB_NAME` | The database's name (`gears`). For Sqlite, its file's, without `.db`. |
 | `GEARS_DB_HOST` | The database server; for Sqlite, the folder its file is in. |
 | `GEARS_DB_USER`, `GEARS_DB_PASSWORD` | Its user (`gears`, or `sa` for MsSql) and password. Not for Sqlite. |
-| `DB_ARGS` | More for the connection string, separated by `;`: `Port=5433;Timeout=30`. |
-| `GEARS_LICENSING_MODE`, `GEARS_DEV_EDITION` | `Dev` or `Platform`, and the edition `Dev` licenses. |
-| `GEARS_DATA_PATH` | The folder for Gears' files. |
+| `DB_ARGS` | More for the connection string, separated by `;`: `Port=5433;Timeout=30`. For MsSql it replaces the default, `TrustServerCertificate=True`. |
+| `GEARS_LICENSING_MODE`, `GEARS_DEV_EDITION` | `Dev` (the local stub) or `Platform`, and the edition `Dev` licenses: `Community`, `Department` or `Enterprise`. |
+| `GEARS_DATA_PATH` | The folder for Gears' files. Unset: the `gears-data` volume in Docker, `src/Server/data` with `start-gears.ps1`. |
+
+These count in Docker only:
+
+| Setting | What |
+|---|---|
+| `GEARS_PORT` | The port on this machine the Studio is reached at (`8080`). |
+| `GEARS_SEARCH_PROVIDER` | `opensearch` or `elasticsearch`, to run one beside Gears. Unset, there's none. |
+| `GEARS_TRUSTED_PROXY` | The address or network of a reverse proxy in front of Gears. |
+| `GEARS_DB_PUBLISH_PORT` | The port on this machine the database container answers at (5432, 1433 or 3306). |
+| `GEARS_SERVER_VERSION`, `GEARS_STUDIO_VERSION` | The two images' versions (`latest`). |
+
+[docker/using-docker.md](docker/using-docker.md#settings) has the rest, such as the search engines' ports.
+
+**An older `.env`:** `GEARS_DB_CONNECTION_STRING`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` and
+`GEARS_IMAGE` are no longer read. Put the database's values in `GEARS_DB_NAME`, `GEARS_DB_USER` and
+`GEARS_DB_PASSWORD`; the one image is now two, with a version setting each.
 
 The connection string is made from the parts. What differs with `start-gears.ps1`:
 
@@ -100,7 +131,7 @@ The connection string is made from the parts. What differs with `start-gears.ps1
 - The database server must be running already. `docker compose up -d postgres` starts only the compose
   file's (`mssql` or `mysql` for the others). On a port other than its usual one, add
   `DB_ARGS=Port=…`, or for MsSql `GEARS_DB_HOST=127.0.0.1,…`.
-- `GEARS_PORT` and the other Docker settings don't count: the server is always on 5180.
+- The Docker-only settings don't count: the server is always on 5180.
 - A variable set in the shell wins over `.env`, as in Docker Compose.
 
 ## Run it in Docker
@@ -111,9 +142,32 @@ docker compose up -d
 docker compose logs server    # the first start prints the setup link
 ```
 
-Then open http://localhost:8080. In `.env`, `GEARS_DB_PROVIDER` picks the database and
-`GEARS_SEARCH_PROVIDER` a search engine. The server and the Studio are two images, each published by
-its own repository on every merge to main. More: [docker/using-docker.md](docker/using-docker.md).
+Then open http://localhost:8080. This runs:
+
+- **`studio`**, what people open: the Studio's site, on nginx, which passes the API's addresses on to
+  the server. It's the only one of Gears' own services with a port on this machine.
+- **`server`**: the API. It has every database provider in it.
+- **The database** `GEARS_DB_PROVIDER` picks: `postgres` (the default), `mssql` or `mysql`. `Sqlite` is a
+  file with Gears' data, and has no container.
+- **A search engine**, when `GEARS_SEARCH_PROVIDER` is set: `opensearch` (with its `dashboards`) or
+  `elasticsearch`. Their security is off: they're for trying search out, not for production.
+
+The database and search ports listen on this machine only. Always run `docker-compose.yaml`, which
+includes the right file from `docker/`, not those files themselves.
+
+The server and the Studio are two images, `ghcr.io/ternarytech-io/gears.server` and `gears.studio`, each
+published by its own repository on every merge to main. To build them from `src/Server` and
+`src/Studio` instead:
+
+```
+docker compose up -d --build
+```
+
+**Coming from the single `gears` container?** Run `docker compose up -d --remove-orphans` once. It removes
+the old container, not its data.
+
+More, such as your own database server, a reverse proxy, search credentials, updates and backups:
+[docker/using-docker.md](docker/using-docker.md).
 
 ## Sign-in
 
@@ -218,7 +272,7 @@ its own repository on every merge to main. More: [docker/using-docker.md](docker
 ## Projects, models and builds
 
 - **The repository:** each project is a git repository under `data/repos/{slug}`, created from
-  `src/Templates/content/gears-solution` on its first save. It contains:
+  Gears.Templates' `gears-solution` template on its first save. It contains:
   - `.gears/model.json`: the spec, which is the source of truth;
   - `src/{Root}.Models`: the generated `Models/Generated/*.g.cs`, the developer's partial classes
     in `Models/`, and `Migrations/{Category}`;
@@ -273,8 +327,7 @@ its own repository on every merge to main. More: [docker/using-docker.md](docker
   - **API documentation:** Gears keeps each environment's OpenAPI document for what its Api Keys
     may do, built as the environment moves to a commit. Members read it in the Studio. When a
     Builder publishes it (a switch kept in `.gears/api.json`, so it follows promotions), anyone
-    can download it at `/docs/{environment}/{stub}/openapi.json` (or `.yaml`). See
-    `resources/archive/Api-Documentation-Plan.md`.
+    can download it at `/docs/{environment}/{stub}/openapi.json` (or `.yaml`).
   - The proxy adds a per-start host key, and `GearsHost.cs` (a hosting startup, so `Program.cs`
     needn't call it) refuses requests without it. It also signs in the user the proxy names
     (`X-Gears-User`, `X-Gears-Role`), so `[Authorize]` endpoints work, with their group names in
@@ -327,28 +380,28 @@ its own repository on every merge to main. More: [docker/using-docker.md](docker
     with the project; only its author or a project Owner can change a shared one.
   - Reads are read-only in the database: a read-only SQLite or DuckDB file, read-only transactions
     on PostgreSQL and MySQL, a rollback on SQL Server and Snowflake. Raw queries are also checked before they run.
-- **The Code section** shows `Models/Generated` read-only, in the same Monaco editor
-  (Gears UI's `TCodeEditor`).
+- **The Code section** shows `Models/Generated` read-only, in the Monaco editor
+  the Studio uses elsewhere.
 
 - **Setup:** on first start the server logs a setup link (`/setup?code=…`).
 - **Licensing:** Development uses the dev licensing stub (`Gears:Licensing:Mode = Dev`). It
-  approves the Ternary sign-in by itself and licenses the Community edition. Set
-  `Gears:Licensing:DevEdition` to try another edition.
+  approves the Ternary sign-in by itself and licenses the Enterprise edition. Set
+  `Gears:Licensing:DevEdition` (`GEARS_DEV_EDITION` in `.env`) to try another edition.
 - **Data:** the default database is SQLite at `src/Server/data/gears.db`. Change
   `TernaryData:DataSources:Gears` for PgSql, MsSql, MySql, MongoDb or LiteDb, or set the first three in
   `.env` ([above](#settings-env)). Delete `data/` to
   start over.
 - **Studio development:** for hot reload, run `npm run dev` in `src/Studio/` (port 5173, proxying
   `/api` and `/apps` to the server).
-- **Studio look:** components come from Gears UI (`@ternarytech-io/gears-ui` on npm, the source in
-  `web/gears.ui/`), on Tabler with Tabler Icons. The palette (primary #3673d1, darkest black
-  #1c1d1d) is Gears UI's; the Studio's stylesheet is `src/Studio/src/assets/main.css`. A Gears UI
-  change reaches the Studio once it's published and the Studio's dependency is updated.
-- **Density:** what an app draws takes its spacing from Gears UI's density tokens (`--t-space-1…6`,
-  `--t-gap`, `--t-control-*`, `--t-row-height`, `--t-cell-*`, `--t-item-*`, and the `t-p-3`,
-  `t-gap-2`, … classes), never fixed sizes (`resources/archive/App-Design-Plan.md`). In `src/Studio/`:
-  - `npm run check:sizes` lists fixed paddings, margins and gaps, and Tabler spacing classes, in
-    the app's components.
+- **Studio look:** components come from [Gears UI](https://github.com/TernaryTech-io/Gears.UI)
+  (`@ternarytech-io/gears-ui` on npm), on shadcn-vue and Tailwind CSS, with Tabler Icons. The Studio's
+  stylesheet is `src/Studio/src/assets/main.css`. A Gears UI change reaches the Studio once it's
+  published and the Studio's dependency is updated.
+- **Density:** what an app draws takes its spacing from Gears UI's density, which sets `--spacing`:
+  Tailwind's spacing classes (`p-3`, `gap-2`) and `calc(var(--spacing) * n)` follow it. Never use fixed
+  sizes. In `src/Studio/`:
+  - `npm run check:sizes` lists fixed paddings, margins and gaps, and spacing classes with a fixed
+    value (`p-[12px]`), in the app's components.
   - `npm run test:density` opens the kitchen sink (`/kitchen-sink` under `npm run dev`: every
     component, with fixed data and no server) at each density, width and mode. It checks that sizes
     grow with density, that controls of a size line up and that nothing scrolls sideways, and
@@ -422,13 +475,6 @@ The tests marked `Category=Integration` include:
   - builder routes, strangers and anonymous callers are refused;
   - Testing runs its own app on its own database;
   - a saved change restarts the running Development app on the new commit.
-- `ViewRuntimeTests` runs Phase 6's view exit criteria (except renames):
-  - new models get default views; a Builder saves an order page whose lines follow the selected
-    order, and a two-column form;
-  - saving a view doesn't restart the running app;
-  - in Testing, an Editor creates an order and a line through the app, and a Viewer finds the
-    order's lines with the query route but can't write;
-  - Development's data stays apart.
 - `QueryEndpointTests` runs Phase 5's exit criteria on a SQLite project:
   - an Owner adds rows with a raw query;
   - a Viewer runs a nested, two-key-sorted builder query and sees the SQL;
@@ -450,7 +496,7 @@ MongoDB needs a replica set.
 ## Notes
 
 - Gears.Data finds a record interface's data sources only in the interface's own assembly.
-  That's why `GearsDataSources.cs` has a pair per provider next to `IGearsRecord`.
+  That's why Gears.Core's `GearsDataSources.cs` has a pair per provider next to `IGearsRecord`.
 - The Gears database is created with `IDataSourceBuilder.CreateDatabase(false)`, which every
   provider implements as "create what's missing". There are no schema migrations for the Gears
   database yet (Phase 10).
