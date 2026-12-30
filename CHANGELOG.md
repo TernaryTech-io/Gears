@@ -9,6 +9,27 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 
 ## December 2026
 
+### 2026-12-29
+- **API Data Sources: Google Sheets, Excel and Supabase (Connectors plan, C7's record source).** The
+  third kind in Data Sources' wizard, connected live like a database.
+  - **Google Sheets** (in the Google Drive connector) and **Excel** in OneDrive or SharePoint (in the
+    Microsoft 365 connector): each sheet is a table, its header row the columns. **Supabase** (a
+    connector of its own): the project's database, with its tables and views.
+  - A Builder picks the credential, the spreadsheet, workbook or project, read-only or read and
+    write, and then which sheets or tables become models. The Query Builder, pages, the app's API,
+    pipelines (External API) and workflows read them; a read-write one is written by the app.
+  - Sheets are read whole and queried in memory, and a change made in the spreadsheet shows within
+    about 10 seconds. There's no raw query on them.
+  - The connectors are installed ones: the wizard says which a project lacks.
+- **Nodes for them:** 11 for Google Sheets, 15 for Excel and 7 for Supabase: get, add, update, add or
+  update and delete rows; make, clear and delete sheets; workbooks and Excel tables; Supabase's
+  database functions.
+- **Workflows run installed connectors' nodes.** Until now only Gears' own and the shipped ones did.
+  Execute step runs one when it can run without changing anything (its class takes
+  `NodeRunOptions`).
+- **Connector pickers** can be searched, read their choices again when a setting before them changes
+  (a spreadsheet's sheets), and take a typed value: an id, an address or `{{ }}`.
+
 ### 2026-12-24
 - **Elasticsearch (Search plan, SR6).** A shipped connector, in every edition, beside OpenSearch.
   - An **Elasticsearch** credential: an address or an Elastic Cloud id, with an API key or a user

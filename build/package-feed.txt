@@ -33,3 +33,4 @@ pack Gears.Connectors.GoogleDrive
 pack Gears.Connectors.Microsoft365
 pack Gears.Connectors.Box
 pack Gears.Connectors.Dropbox
+pack Gears.Connectors.Supabase

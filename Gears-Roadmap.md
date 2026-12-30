@@ -42,19 +42,21 @@ From the [Connectors plan](archive/Connectors-Plan.md).
   - **Testing:** what stands in for OnBase in tests (a fake REST server, a database built from a
     script), and whether there's an OnBase system to run against.
 - **Waiting: publish the installed connectors to nuget.org.** Google Drive, OneDrive and
-  SharePoint, Box and Dropbox are packed locally only. You publish them.
+  SharePoint, Box, Dropbox and Supabase (which needs a repository first) are packed locally only. You publish them.
 - **Waiting: try them against real accounts.**
   - SharePoint and a work or school OneDrive (`GEARS_MICROSOFT_365`);
   - a Box enterprise (`GEARS_BOX`), including whether Delete for good by a service account
     empties an owner's trash;
-  - Dropbox (`GEARS_DROPBOX`).
+  - Dropbox (`GEARS_DROPBOX`);
+  - Google Sheets, an Excel workbook (work or school sign-in) and a Supabase project.
 
   A personal OneDrive and Google Drive have been tried for real.
 - **Idea: C7, more connector capabilities.**
-  - **A record source (API Data Source):** rows from an API that the Query Builder and pages
-    read, such as Google Sheets or a CRM's contacts. The Studio's Data Sources still shows
-    "API Data Source: Coming soon".
-  - **A trigger source:** web hooks or change notifications that start scans or workflows.
+  - **More API Data Sources,** such as a CRM's contacts. Google Sheets, Excel and Supabase are
+    built (2026-12-29), and a connector adds one with `ITableCapability`. A project's own connector
+    works in its app and Worker; the server can't list or query its tables yet.
+  - **A trigger source:** web hooks or change notifications that start scans or workflows. Google
+    Sheets' "row added or updated" waits for it: a node has nowhere to keep what it saw last.
   - **Declarative connectors:** JSON node templates (Automation plan, decision 11), run by the
     same generic layers.
   - **Worker-proxied browsing** of a project's own storage.
@@ -142,7 +144,6 @@ and state) and the [App design](archive/App-Design-Plan.md),
     it's the likely Gears.Data change. Your ideas for it come first.
 - **Idea: from the page data plan's parking lot:**
   - a primary data source for a page (Q3's `setRecord` covers the case that raised it);
-  - an API as a data source (see C7's record source, section 1);
   - a form saving its record and its related rows together;
   - reading rows from a data item directly, if components' rows turn out not to be enough.
 - **Idea: custom components:** HTML, CSS and a script in a sandboxed iframe, with inputs and
@@ -352,7 +353,7 @@ None is in the sections above. Say which to keep, and I'll move them in.
 
 1. **Gears plan, Phase 7's API connector framework** (a new `Gears.Data.Http` with
    `ApiDataSource<TRecord>`, pluggable auth, paging and a file connector base). The connector SDK
-   (C1–C5) took its place. What's left of it is C7's record source (section 1).
+   (C1–C5) took its place, and API Data Sources (2026-12-29) did the rest.
 2. **Gears plan, Phase 8's work engine** as `Gears.Runtime`, with `WorkerBase` and
    `WorkRunner`, runner registration on push, `gears runners list`, and workflow versions in the
    Gears database (D11, D11a, D20). The Automation plan replaced it: definitions in git, the
